@@ -93,9 +93,9 @@ export function experimentalCompletions(
   const options: string[] = [];
 
   if (flags[classFlag] && /^\s*(?:(?:export\s+)?(?:local|const)\s+|export\s+)?$/.test(before)
-    && ['public', 'private', 'class', 'open class'].some(matches)) {
+    && ['public', 'private', 'class', 'open'].some(matches)) {
     if (inClassBody()) options.push('public', 'private');
-    else options.push('class', 'open class');
+    else options.push('class', 'open');
   }
   if (flags[classFlag] && /^\s*(?:(?:export\s+)?(?:local|const)\s+|export\s+)?open\s+$/.test(before)) {
     options.push('class');
@@ -104,9 +104,9 @@ export function experimentalCompletions(
     options.push('extends');
   }
   if (/^\s*$/.test(before)) {
-    if (flags[exportFlag]) options.push('export local', 'export const', 'export function');
-    if (flags[ifLocalFlag]) options.push('if local', 'if const', 'elseif local', 'elseif const');
-    if (flags[whileLocalFlag]) options.push('while local', 'while const');
+    if (flags[exportFlag]) options.push('export');
+    if (flags[ifLocalFlag]) options.push('if', 'elseif');
+    if (flags[whileLocalFlag]) options.push('while');
   }
   if ((flags[ifLocalFlag] && /\b(?:if|elseif)\s+$/.test(before)) ||
     (flags[whileLocalFlag] && /\bwhile\s+$/.test(before))) {

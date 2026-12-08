@@ -232,8 +232,12 @@ try {
     await edit('op');
     await editor.press('Control+End');
     await editor.press('Control+Space');
-    await page.getByRole('option', { name: /^open class\b/ }).waitFor();
-    await editor.press('Escape');
+    await page.getByRole('option', { name: 'open', exact: true }).click();
+    assert.equal(await editor.innerText(), 'open');
+    await editor.press('Space');
+    await editor.press('Control+Space');
+    await page.getByRole('option', { name: 'class', exact: true }).click();
+    assert.equal(await editor.innerText(), 'open class');
     await edit('local open class Example\n    pri');
     await editor.press('Control+End');
     await editor.press('Control+Space');
@@ -255,7 +259,7 @@ try {
     console.log('PASS: class highlighting, member completion, live flag reset and runnable example');
 
     const syntaxExamples = [
-      ['LuauExportValueSyntax', 'export-values', /^42$/, 'expo', /^export local\b/, 0, 'export'],
+      ['LuauExportValueSyntax', 'export-values', /^42$/, 'expo', /^export$/, 0, 'export'],
       ['LuauExperimentalIfLocalSyntax', 'if-local', /^42$/, 'if lo', /^local\b/, 1, 'local'],
       ['LuauExperimentalWhileLocalSyntax', 'while-local', /^42$/, 'while co', /^const\b/, 1, 'local'],
       ['LuauNamedTypePacks', 'named-type-packs', /^Luau$/, 'local show: Callback<(', /^name: string\b/],
