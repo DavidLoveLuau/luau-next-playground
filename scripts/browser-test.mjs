@@ -121,6 +121,40 @@ try {
     await editor.press('Control+Enter');
     await output.getByText('Анна lives in Москва.', { exact: true }).waitFor();
 
+    await input.fill('');
+    await run.click();
+    const line = page.getByRole('textbox', { name: 'Input line', exact: true });
+    await line.waitFor();
+    await output.getByText('Name:', { exact: true }).waitFor();
+    await line.fill('Лев');
+    await line.press('Enter');
+    await output.getByText('City:', { exact: true }).waitFor();
+    await line.fill('Казань');
+    await page.getByRole('button', { name: 'Send', exact: true }).click();
+    await output.getByText('Лев lives in Казань.', { exact: true }).waitFor();
+    assert.equal(await output.getByText('Name:', { exact: true }).count(), 1);
+    assert.equal(await output.getByText('City:', { exact: true }).count(), 1);
+
+    await edit([
+      'local io = require("@lute/io")',
+      'assert(io.read() == "\\n")',
+      'assert(io.read() == "" and io.read() == "")',
+      'print("received blank line and EOF")',
+    ].join('\n'));
+    await run.click();
+    await line.press('Enter');
+    await page.getByRole('button', { name: 'End input', exact: true }).click();
+    await output.getByText('received blank line and EOF', { exact: true }).waitFor();
+
+    await edit('require("@std/io").input()');
+    await run.click();
+    await line.waitFor();
+    await page.getByRole('button', { name: 'Stop execution', exact: true }).click();
+    await line.waitFor({ state: 'hidden' });
+    await output.getByText('Execution stopped', { exact: true }).waitFor();
+    console.log('PASS: interactive stdin pauses for each line, flushes prompts, handles EOF and can be stopped');
+
+    await input.fill('Анна\nМосква');
     await edit([
       'local fs = require("@std/fs")',
       'local io = require("@lute/io")',

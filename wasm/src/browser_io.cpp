@@ -29,6 +29,14 @@ int readInput(lua_State* L)
     if (lua_gettop(L) != 0)
         luaL_error(L, "@lute/io.read does not take a format");
     auto& io = session(L);
+    if (io.inputOffset == io.input.size() && io.read)
+    {
+        std::string line = io.read();
+        if (line.empty())
+            io.read = nullptr; // EOF remains in effect for the rest of the run.
+        lua_pushlstring(L, line.data(), line.size());
+        return 1;
+    }
     const size_t start = io.inputOffset;
     size_t end = io.input.find_first_of("\r\n", start);
     if (end == std::string_view::npos)

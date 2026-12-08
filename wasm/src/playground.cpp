@@ -784,15 +784,39 @@ static std::string buildPrintsJson() {
     return prints;
 }
 
+#ifdef __EMSCRIPTEN__
+EM_ASYNC_JS(char*, awaitStdin, (const char* output, size_t* length), {
+    const bytes = await Module['readStdin'](UTF8ToString(output));
+    if (bytes === null) return 0;
+    const ptr = _malloc(bytes.length);
+    if (!ptr) throw new Error("Could not allocate stdin buffer");
+    HEAPU8.set(bytes, ptr);
+    HEAPU32[length >>> 2] = bytes.length;
+    return ptr;
+});
+
+static std::string readStdin() {
+    const std::string output = buildPrintsJson();
+    g_outputEntries.clear();
+    size_t length = 0;
+    std::unique_ptr<char, decltype(&free)> bytes(awaitStdin(output.c_str(), &length), free);
+    return bytes ? std::string(bytes.get(), length) : std::string();
+}
+#endif
+
 /**
  * Execute Luau code and return the output as JSON.
  * Returns: { "success": bool, "output": string, "prints": [[LuauValue]], "error": string? }
  */
-EXPORT const char* luau_execute(const char* code, const char* input, size_t inputSize, const char* fileName) {
+EXPORT const char* luau_execute(const char* code, const char* input, size_t inputSize, const char* fileName, bool interactive) {
     g_outputBuffer.clear();
     g_outputEntries.clear();
     
-    BrowserIO::Session io{{input ? input : "", inputSize}, playgroundWrite};
+    BrowserIO::Session io{{input ? input : "", inputSize}, playgroundWrite, nullptr};
+#ifdef __EMSCRIPTEN__
+    if (interactive)
+        io.read = readStdin;
+#endif
     // Create a new Lua state
     std::unique_ptr<lua_State, decltype(&lua_close)> globalState(luaL_newstate(), lua_close);
     if (!globalState) {

@@ -15,6 +15,7 @@ struct Session
 {
     std::string_view input;
     Write write;
+    std::string (*read)();
     size_t inputOffset = 0;
 };
 

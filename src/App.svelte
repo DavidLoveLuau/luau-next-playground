@@ -8,7 +8,7 @@
   import { files, activeFile, addFile, setActiveFile, scriptInput } from '$lib/stores/playground';
   import { isEmbed, embedExpandId, embedHostReady, embedTheme } from '$lib/stores/embed';
   import { initTheme, setTheme } from '$lib/utils/theme';
-  import { loadLuauWasm } from '$lib/luau/wasm';
+  import { loadLuauWasm, sendInput, waitingForInput } from '$lib/luau/wasm';
   import { parseStateFromHash } from '$lib/utils/decode';
   import { initAnalytics } from '$lib/analytics';
   import { derived } from 'svelte/store';
@@ -18,6 +18,8 @@
   let inputPanel = $state<HTMLElement>()!;
   let inputWidth = $state<number>();
   let inputHeight = $state<number>();
+  let pendingLine = $state('');
+  let lineInput = $state<HTMLInputElement>();
   let inputDrag: { pointerId: number; vertical: boolean; start: number; size: number } | undefined;
 
   const inputExample = [
@@ -25,13 +27,23 @@
     'local io = require("@std/io")',
     'local fs = require("@std/fs")',
     '',
-    'local name = io.input()',
-    'local city = io.input()',
+    'local name = io.input("Name: ")',
+    'local city = io.input("City: ")',
     'assert(name ~= "" and city ~= "", "Enter a name and a city in Input")',
     '',
     'fs.writeStringToFile("greeting.txt", `{name} lives in {city}.`)',
     'print(fs.readFileToString("greeting.txt"))',
   ].join('\n');
+
+  $effect(() => {
+    if ($waitingForInput) lineInput?.focus();
+    else pendingLine = '';
+  });
+
+  function submitInput(event: SubmitEvent) {
+    event.preventDefault();
+    sendInput(pendingLine);
+  }
 
   function loadInputExample() {
     let filename = 'input-example.luau';
@@ -196,16 +208,31 @@
           onkeydown={resizeInputWithKeys}
         ></button>
         <div class="input-header flex items-center justify-between gap-2 px-2 sm:px-3 py-1.5">
-          <label for="script-input" class="text-sm font-medium">Input</label>
-          <button type="button" class="text-xs hover:text-(--text-primary)" onclick={loadInputExample}>Try example</button>
+          <label for={$waitingForInput ? 'stdin-line' : 'script-input'} class="text-sm font-medium">Input</label>
+          {#if !$waitingForInput}
+            <button type="button" class="text-xs hover:text-(--text-primary)" onclick={loadInputExample}>Try example</button>
+          {/if}
         </div>
-        <textarea
-          id="script-input"
-          bind:value={$scriptInput}
-          class="p-1 py-0 sm:p-2 sm:py-1 lg:p-3 lg:py-2 font-mono text-xs sm:text-sm placeholder:text-(--text-muted) placeholder:italic"
-          placeholder="Enter input for your script…"
-          spellcheck="false"
-        ></textarea>
+        {#if $waitingForInput}
+          <form onsubmit={submitInput} class="flex min-h-0 flex-col gap-2 overflow-auto p-2 text-sm">
+            <div role="status" class="text-xs text-(--text-secondary)">Waiting for input</div>
+            <input id="stdin-line" aria-label="Input line" type="text" bind:this={lineInput} bind:value={pendingLine}
+              autocomplete="off" spellcheck="false"
+              class="min-w-0 rounded border border-(--border-color) bg-(--bg-editor) px-2 py-1 font-mono" />
+            <div class="flex flex-wrap gap-2">
+              <button type="submit" class="rounded bg-(--accent) px-2 py-1 text-black">Send</button>
+              <button type="button" class="rounded border border-(--border-color) px-2 py-1" onclick={() => sendInput(null)}>End input</button>
+            </div>
+          </form>
+        {:else}
+          <textarea
+            id="script-input"
+            bind:value={$scriptInput}
+            class="p-1 py-0 sm:p-2 sm:py-1 lg:p-3 lg:py-2 font-mono text-xs sm:text-sm placeholder:text-(--text-muted) placeholder:italic"
+            placeholder="Paste stdin here, or leave empty to enter it during Run…"
+            spellcheck="false"
+          ></textarea>
+        {/if}
       </aside>
     {/if}
   </main>

@@ -1,18 +1,28 @@
 // This module and settings.ts share the existing lint catalog promise.
-import { get } from 'svelte/store';
+import { get, writable } from 'svelte/store';
 import {
   activeFile, appendOutput, clearOutput, getActiveFileContent, getAllFiles, scriptInput, setExecutionTime, setRunning,
 } from '$lib/stores/playground';
 import { settings, type PlaygroundSettings } from '$lib/stores/settings';
 import { fflagCatalog, serializedFFlags } from '$lib/stores/fflags';
+import { isEmbed } from '$lib/stores/embed';
 import type { LuauDiagnostic, LuauCompletion, LuauLint } from './types';
-import type { WorkerRequest, WorkerResponse } from './luau.worker';
+import type { StdinReply, StdinRequest, WorkerRequest, WorkerResponse } from './luau.worker';
 import LuauWorker from './luau.worker?worker';
 
 declare const __wasmPromises: { luau: Promise<ArrayBuffer> } | undefined;
 
 const CANCELLED = 'Cancelled';
 const STOPPED = 'Execution stopped';
+const stdinWaiting = writable(false);
+export const waitingForInput = { subscribe: stdinWaiting.subscribe };
+
+export function sendInput(line: string | null) {
+  const session = workers.execution;
+  if (!session || !get(stdinWaiting)) return;
+  stdinWaiting.set(false);
+  session.worker.postMessage({ type: 'stdin', line } satisfies StdinReply);
+}
 
 let resolveLints: (value: LuauLint[]) => void;
 export const getAllLints = new Promise<LuauLint[]>((resolve) => { resolveLints = resolve; });
@@ -52,6 +62,7 @@ type WorkerKind = keyof typeof workers;
 function terminate(kind: WorkerKind, message: string, session = workers[kind]) {
   if (!session || session !== workers[kind]) return;
   delete workers[kind];
+  if (kind === 'execution') stdinWaiting.set(false);
   session.error = new Error(message);
   session.worker.terminate();
   for (const { reject } of session.pending.values()) reject(session.error);
@@ -79,9 +90,14 @@ function startWorker(kind: WorkerKind): Session {
   const session: Session = { worker, ready: Promise.resolve(), pending: new Map(), nextId: 0 };
   workers[kind] = session;
 
-  worker.onmessage = ({ data }: MessageEvent<WorkerResponse & { requestId: number }>) => {
+  worker.onmessage = ({ data }: MessageEvent<(WorkerResponse & { requestId: number }) | StdinRequest>) => {
     const pending = session.pending.get(data.requestId);
     if (!pending) return;
+    if (data.type === 'stdinRequested') {
+      for (const line of data.output) appendOutput(line);
+      stdinWaiting.set(true);
+      return;
+    }
     session.pending.delete(data.requestId);
     if (data.type === 'error') pending.reject(new Error(data.error));
     else pending.resolve(data);
@@ -249,8 +265,9 @@ export async function runCode() {
   appendOutput({ type: 'log', text: 'Running ' + fileName + '...' });
 
   try {
+    const input = get(scriptInput);
     const { result, elapsed } = await request('execution', {
-      type: 'execute', fileName, code: getActiveFileContent(), input: get(scriptInput), sources: getAllFiles(),
+      type: 'execute', fileName, code: getActiveFileContent(), input, interactive: !input && !get(isEmbed), sources: getAllFiles(),
     });
     if (currentRunId !== id) return;
     setExecutionTime(elapsed);

@@ -29,6 +29,8 @@ target_link_options(luau_playground PRIVATE
     -sALLOW_MEMORY_GROWTH=1
     -sMAXIMUM_MEMORY=536870912
     -sSTACK_SIZE=2097152
+    -sASYNCIFY=1
+    -sASYNCIFY_STACK_SIZE=65536
     -sFILESYSTEM=0
     "-sEXPORTED_FUNCTIONS=['_malloc','_free']"
     "-sEXPORTED_RUNTIME_METHODS=['ccall']"

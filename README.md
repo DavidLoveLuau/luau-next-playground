@@ -47,7 +47,7 @@ The browser lists the boolean flags linked into its WebAssembly build. Defaults 
 
 ## Lute in the browser
 
-The bundled sources are from Lute `v1.0.1-nightly.20261205` (`adbad029d3864298e2d23773e1108146bab94183`), which uses Luau 0.748. **Try example** loads a program that reads two Input lines, writes `greeting.txt` and prints its contents. Input is a snapshot for the current Run. The editor tabs seed a new virtual root for each Run. Writes and deletes affect only that run's copy.
+The bundled sources are from Lute `v1.0.1-nightly.20261205` (`adbad029d3864298e2d23773e1108146bab94183`), which uses Luau 0.748. **Try example** loads a program that reads two Input lines, writes `greeting.txt` and prints its contents. With Input empty at Run, each read waits for a line. Use Enter or **Send** to submit a line and **End input** to signal EOF. **Stop execution** cancels a waiting run. Input filled before Run is read as a batch, followed by EOF. Embeds lack the Input panel and always return EOF. The editor tabs seed a new virtual root for each Run. Writes and deletes affect only that run's copy.
 
 | Import | Available API |
 | --- | --- |

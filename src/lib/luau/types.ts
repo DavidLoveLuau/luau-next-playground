@@ -66,7 +66,9 @@ export interface LintsResult {
 /** The Emscripten module interface */
 export interface LuauWasmModule {
   // Execution
-  ccall(name: 'luau_execute', returnType: 'string', argTypes: ['string', 'array', 'number', 'string'], args: [string, Uint8Array, number, string]): string;
+  ccall(name: 'luau_execute', returnType: 'string', argTypes: ['string', 'array', 'number', 'string', 'boolean'],
+    args: [string, Uint8Array, number, string, boolean], options: { async: true }): Promise<string>;
+  readStdin?: (output: string) => Promise<Uint8Array | null>;
   
   // Module management (for require support)
   ccall(name: 'luau_add_module', returnType: null, argTypes: ['string', 'string'], args: [string, string]): void;

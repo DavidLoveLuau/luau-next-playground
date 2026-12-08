@@ -1,6 +1,7 @@
 import createLuauModule from './luau-module.js';
 import { luteLibraries } from './lute/libraries';
 import type { FFlagCatalog } from '../stores/fflags';
+import type { OutputLine } from '../utils/output';
 import type {
   LuauWasmModule, ExecuteResult, DiagnosticsResult, AutocompleteResult, HoverResult, LuauLint, CreateLuauModule,
 } from './types';
@@ -16,12 +17,15 @@ type Initialization = {
 
 export type WorkerRequest =
   | { type: 'init'; config: Initialization }
-  | { type: 'execute'; code: string; input: string; fileName: string; sources: Sources }
+  | { type: 'execute'; code: string; input: string; interactive: boolean; fileName: string; sources: Sources }
   | { type: 'getDiagnostics'; code: string; sources: Sources }
   | { type: 'autocomplete'; code: string; line: number; col: number; sources: Sources }
   | { type: 'hover'; code: string; line: number; col: number; sources: Sources }
   | { type: 'getModules'; sources: Sources }
   | { type: 'getBytecode'; code: string; optimizationLevel: number; debugLevel: number; outputFormat: number; showRemarks: boolean };
+
+export type StdinReply = { type: 'stdin'; line: string | null };
+export type StdinRequest = { type: 'stdinRequested'; requestId: number; output: OutputLine[] };
 
 export type WorkerResponse =
   | { type: 'init'; flags: FFlagCatalog; lints: LuauLint[] }
@@ -36,6 +40,7 @@ export type WorkerResponse =
 let wasm: LuauWasmModule;
 let analysisSources: Sources = {};
 const encoder = new TextEncoder();
+let replyToStdin: ((line: string | null) => void) | undefined;
 
 async function initialize(config: Initialization): Promise<WorkerResponse> {
   wasm = await (createLuauModule as CreateLuauModule)({
@@ -71,7 +76,7 @@ function syncSources(sources: Sources) {
   analysisSources = sources;
 }
 
-function handle(request: Exclude<WorkerRequest, { type: 'init' }>): WorkerResponse {
+async function handle(request: Exclude<WorkerRequest, { type: 'init' }>, requestId: number): Promise<WorkerResponse> {
   if ('sources' in request && request.type !== 'execute') syncSources(request.sources);
 
   const start = performance.now();
@@ -82,9 +87,24 @@ function handle(request: Exclude<WorkerRequest, { type: 'init' }>): WorkerRespon
         wasm.ccall('luau_add_module', null, ['string', 'string'], [name, content]);
       }
       const input = encoder.encode(request.input);
-      const result = wasm.ccall('luau_execute', 'string', ['string', 'array', 'number', 'string'],
-        [request.code, input, input.length, request.fileName]);
-      return { type: request.type, result: JSON.parse(result), elapsed: performance.now() - start };
+      let waitTime = 0;
+      wasm.readStdin = async (output) => {
+        const waitingSince = performance.now();
+        const line = await new Promise<string | null>((resolve) => {
+          replyToStdin = resolve;
+          self.postMessage({ type: 'stdinRequested', requestId, output: JSON.parse(output) } satisfies StdinRequest);
+        });
+        waitTime += performance.now() - waitingSince;
+        return line === null ? null : encoder.encode(line + '\n');
+      };
+      try {
+        const result = await wasm.ccall('luau_execute', 'string', ['string', 'array', 'number', 'string', 'boolean'],
+          [request.code, input, input.length, request.fileName, request.interactive], { async: true });
+        return { type: request.type, result: JSON.parse(result), elapsed: performance.now() - start - waitTime };
+      } finally {
+        replyToStdin = undefined;
+        wasm.readStdin = undefined;
+      }
     }
     case 'getDiagnostics': {
       const result = wasm.ccall('luau_get_diagnostics', 'string', ['string'], [request.code]);
@@ -112,10 +132,16 @@ function handle(request: Exclude<WorkerRequest, { type: 'init' }>): WorkerRespon
   }
 }
 
-self.onmessage = async (e: MessageEvent<WorkerRequest & { requestId: number }>) => {
-  const { requestId, ...request } = e.data;
+self.onmessage = async ({ data }: MessageEvent<(WorkerRequest & { requestId: number }) | StdinReply>) => {
+  if (data.type === 'stdin') {
+    const resolve = replyToStdin;
+    replyToStdin = undefined;
+    resolve?.(data.line);
+    return;
+  }
+  const { requestId, ...request } = data;
   try {
-    const response = request.type === 'init' ? await initialize(request.config) : handle(request);
+    const response = request.type === 'init' ? await initialize(request.config) : await handle(request, requestId);
     self.postMessage({ ...response, requestId });
   } catch (error) {
     self.postMessage({
