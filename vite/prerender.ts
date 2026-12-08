@@ -2,7 +2,7 @@ import { build, type Plugin } from 'vite';
 import { svelte } from '@sveltejs/vite-plugin-svelte';
 import tailwindcss from '@tailwindcss/vite';
 import { rmSync } from 'fs';
-import { fileURLToPath } from 'url';
+import { fileURLToPath, pathToFileURL } from 'url';
 import path from 'path';
 import { compileGrammarPlugin } from './compile-grammar';
 
@@ -42,7 +42,7 @@ export function prerenderPlugin(): Plugin {
       });
 
       // Import and render
-      const { renderApp } = await import(path.join(serverOutDir, 'entry-server.js'));
+      const { renderApp } = await import(pathToFileURL(path.join(serverOutDir, 'entry-server.js')).href);
       renderedHtml = renderApp();
 
       console.log('✅ Prerender complete!');

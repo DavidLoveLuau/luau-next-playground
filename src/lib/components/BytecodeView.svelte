@@ -2,6 +2,7 @@
   import { files, activeFile, cursorLine } from '$lib/stores/playground';
   import { settings, showBytecode, toggleBytecode } from '$lib/stores/settings';
   import { getBytecode } from '$lib/luau/wasm';
+  import { serializedFFlags } from '$lib/stores/fflags';
   import Button from '$lib/components/Button.svelte';
   import { Icon } from '$lib/icons';
 
@@ -26,6 +27,7 @@
   let error = $state<string | null>(null);
   let scrollTop = $state(0);
   let viewportHeight = $state(0);
+  let requestId = 0;
 
   let visibleStart = $derived(
     Math.max(0, Math.floor(Math.max(0, scrollTop - VERTICAL_PADDING_TOP) / ROW_HEIGHT) - OVERSCAN_ROWS)
@@ -46,7 +48,8 @@
       const code = $files[$activeFile] || '';
       const opts = $settings;
       outputFormat = opts.outputFormat;
-      refreshBytecode(code, opts.optimizationLevel, opts.debugLevel, opts.compilerRemarks, opts.outputFormat);
+      refreshBytecode(code, opts.optimizationLevel, opts.debugLevel, opts.compilerRemarks, opts.outputFormat, $serializedFFlags);
+      return () => { ++requestId; };
     }
   });
 
@@ -318,8 +321,10 @@
     optimizationLevel: number,
     debugLevel: number,
     showRemarks: boolean,
-    format: number
+    format: number,
+    _flags: string,
   ) {
+    const id = ++requestId;
     isLoading = true;
     error = null;
     // Bytecode/source synchronization depends on emitted line info. Debug level 0
@@ -328,6 +333,7 @@
     
     try {
       const result = await getBytecode(code, optimizationLevel, bytecodeDebugLevel, format, showRemarks);
+      if (id !== requestId) return;
       if (result.success) {
         const lines = parseLines(result.bytecode);
         highlightedLineCache = new Map();
@@ -342,9 +348,10 @@
         sourceLineIndexes = {};
       }
     } catch (e) {
+      if (id !== requestId) return;
       const errMsg = e instanceof Error ? e.message : String(e);
       if (errMsg.includes('is not a function') || errMsg.includes('undefined')) {
-        error = 'WASM module needs to be rebuilt.\nRun: cd wasm && ./build.sh';
+        error = 'WASM module needs to be rebuilt.\nRun: npm run build:wasm';
       } else {
         error = errMsg;
       }
@@ -353,7 +360,7 @@
       parsedLines = [];
       sourceLineIndexes = {};
     } finally {
-      isLoading = false;
+      if (id === requestId) isLoading = false;
     }
   }
 

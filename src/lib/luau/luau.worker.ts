@@ -1,264 +1,127 @@
-/**
- * Luau WASM Web Worker
- * 
- * Runs Luau WASM execution in a separate thread to prevent UI blocking.
- * Allows for termination of infinite loops by killing the worker.
- */
-
-import type { 
-  LuauWasmModule, 
-  ExecuteResult, 
-  DiagnosticsResult, 
-  AutocompleteResult, 
-  HoverResult,
-  LintsResult,
-  CreateLuauModule 
+import createLuauModule from './luau-module.js';
+import { luteLibraries } from './lute/libraries';
+import type { FFlagCatalog } from '../stores/fflags';
+import type {
+  LuauWasmModule, ExecuteResult, DiagnosticsResult, AutocompleteResult, HoverResult, LuauLint, CreateLuauModule,
 } from './types';
-import createLuauModuleFactory from './luau-module.js';
 
-// The WASM module singleton within this worker
-let wasmModule: LuauWasmModule | null = null;
-let modulePromise: Promise<LuauWasmModule> | null = null;
-// Pre-compiled WebAssembly.Module from main thread
-let compiledWasmModule: WebAssembly.Module | null = null;
+type Sources = Record<string, string>;
+type Initialization = {
+  module: WebAssembly.Module;
+  flags: string;
+  mode: number;
+  newSolver: boolean;
+  lints: number[] | 'all';
+};
 
-// Message types for worker communication
-export type WorkerRequest = 
-  | { type: 'init'; wasmModule: WebAssembly.Module }
-  | { type: 'execute'; code: string }
-  | { type: 'getDiagnostics'; code: string }
-  | { type: 'autocomplete'; code: string; line: number; col: number }
-  | { type: 'hover'; code: string; line: number; col: number }
-  | { type: 'getModules' }
-  | { type: 'setMode'; mode: number }
-  | { type: 'setSolver'; isNew: boolean }
-  | { type: 'setLints'; serializedLints: string }
-  | { type: 'getLints' }
-  | { type: 'setFFlags'; serializedFlags: string }
-  | { type: 'getBytecode'; code: string; optimizationLevel: number; debugLevel: number; outputFormat: number; showRemarks: boolean }
-  | { type: 'registerModules'; modules: Record<string, string> }
-  | { type: 'registerSources'; sources: Record<string, string> };
+export type WorkerRequest =
+  | { type: 'init'; config: Initialization }
+  | { type: 'execute'; code: string; input: string; fileName: string; sources: Sources }
+  | { type: 'getDiagnostics'; code: string; sources: Sources }
+  | { type: 'autocomplete'; code: string; line: number; col: number; sources: Sources }
+  | { type: 'hover'; code: string; line: number; col: number; sources: Sources }
+  | { type: 'getModules'; sources: Sources }
+  | { type: 'getBytecode'; code: string; optimizationLevel: number; debugLevel: number; outputFormat: number; showRemarks: boolean };
 
-export type WorkerResponse = 
-  | { type: 'ready' }
+export type WorkerResponse =
+  | { type: 'init'; flags: FFlagCatalog; lints: LuauLint[] }
   | { type: 'execute'; result: ExecuteResult; elapsed: number }
   | { type: 'getDiagnostics'; result: DiagnosticsResult; elapsed: number }
   | { type: 'autocomplete'; result: AutocompleteResult }
   | { type: 'hover'; result: HoverResult }
   | { type: 'getModules'; result: { modules: string[] } }
-  | { type: 'setMode'; success: boolean }
-  | { type: 'setSolver'; success: boolean }
-  | { type: 'setLints'; success: boolean }
-  | { type: 'getLints'; result: LintsResult }
-  | { type: 'setFFlags'; success: boolean }
   | { type: 'getBytecode'; result: { success: boolean; bytecode: string; error?: string } }
-  | { type: 'registerModules'; success: boolean }
-  | { type: 'registerSources'; success: boolean }
   | { type: 'error'; error: string };
 
-async function loadModule(): Promise<LuauWasmModule> {
-  if (wasmModule) return wasmModule;
-  if (modulePromise) return modulePromise;
+let wasm: LuauWasmModule;
+let analysisSources: Sources = {};
+const encoder = new TextEncoder();
 
-  if (!compiledWasmModule) {
-    throw new Error('WASM module not initialized - call init first');
+async function initialize(config: Initialization): Promise<WorkerResponse> {
+  wasm = await (createLuauModule as CreateLuauModule)({
+    instantiateWasm(imports, receiveInstance) {
+      const instance = new WebAssembly.Instance(config.module, imports);
+      receiveInstance(instance);
+      return instance.exports;
+    },
+  });
+  const flags: FFlagCatalog = JSON.parse(wasm.ccall('luau_get_fflag_defaults', 'string', [], []));
+  wasm.ccall('luau_set_fflags', null, ['string'], [config.flags]);
+  wasm.ccall('luau_set_mode', null, ['number'], [config.mode]);
+  wasm.ccall('luau_set_solver', null, ['boolean'], [config.newSolver]);
+  const { lints } = JSON.parse(wasm.ccall('luau_get_lints', 'string', [], [])) as { lints: LuauLint[] };
+  const enabled = config.lints === 'all' ? lints.map(({ code }) => code) : config.lints;
+  wasm.ccall('luau_set_lints', null, ['string'], [enabled.join(',')]);
+
+  for (const [name, source] of Object.entries(luteLibraries)) {
+    wasm.ccall('luau_add_library', null, ['string', 'string'], [name, source]);
   }
-
-  modulePromise = (async () => {
-    // Use instantiateWasm to leverage the pre-compiled WebAssembly.Module
-    // This avoids recompiling the WASM in each worker
-    const module = await (createLuauModuleFactory as CreateLuauModule)({
-      instantiateWasm: (imports, successCallback) => {
-        WebAssembly.instantiate(compiledWasmModule!, imports)
-          .then((instance) => {
-            successCallback(instance);
-          });
-        // Return empty object - Emscripten expects this for async instantiation
-        return {};
-      },
-    });
-
-    wasmModule = module;
-    return module;
-  })();
-
-  return modulePromise;
+  return { type: 'init', flags, lints };
 }
 
-/**
- * Register a file by its exact name.
- */
-function registerFile(
-  module: LuauWasmModule,
-  name: string,
-  content: string,
-  fn: 'luau_add_module' | 'luau_set_source'
-): void {
-  if (fn === 'luau_add_module') {
-    module.ccall('luau_add_module', null, ['string', 'string'], [name, content]);
-  } else {
-    module.ccall('luau_set_source', null, ['string', 'string'], [name, content]);
+function syncSources(sources: Sources) {
+  const entries = Object.entries(sources);
+  if (entries.length === Object.keys(analysisSources).length &&
+      entries.every(([name, source]) => analysisSources[name] === source)) return;
+
+  wasm.ccall('luau_clear_sources', null, [], []);
+  for (const [name, content] of entries) {
+    wasm.ccall('luau_set_source', null, ['string', 'string'], [name, content]);
+  }
+  analysisSources = sources;
+}
+
+function handle(request: Exclude<WorkerRequest, { type: 'init' }>): WorkerResponse {
+  if ('sources' in request && request.type !== 'execute') syncSources(request.sources);
+
+  const start = performance.now();
+  switch (request.type) {
+    case 'execute': {
+      wasm.ccall('luau_clear_modules', null, [], []);
+      for (const [name, content] of Object.entries(request.sources)) {
+        wasm.ccall('luau_add_module', null, ['string', 'string'], [name, content]);
+      }
+      const input = encoder.encode(request.input);
+      const result = wasm.ccall('luau_execute', 'string', ['string', 'array', 'number', 'string'],
+        [request.code, input, input.length, request.fileName]);
+      return { type: request.type, result: JSON.parse(result), elapsed: performance.now() - start };
+    }
+    case 'getDiagnostics': {
+      const result = wasm.ccall('luau_get_diagnostics', 'string', ['string'], [request.code]);
+      return { type: request.type, result: JSON.parse(result), elapsed: performance.now() - start };
+    }
+    case 'autocomplete': {
+      const result = wasm.ccall('luau_autocomplete', 'string', ['string', 'number', 'number'],
+        [request.code, request.line, request.col]);
+      return { type: request.type, result: JSON.parse(result) };
+    }
+    case 'hover': {
+      const result = wasm.ccall('luau_hover', 'string', ['string', 'number', 'number'],
+        [request.code, request.line, request.col]);
+      return { type: request.type, result: JSON.parse(result) };
+    }
+    case 'getModules': {
+      const result = wasm.ccall('luau_get_modules', 'string', [], []);
+      return { type: request.type, result: JSON.parse(result) };
+    }
+    case 'getBytecode': {
+      const result = wasm.ccall('luau_dump_bytecode', 'string', ['string', 'number', 'number', 'number', 'number'],
+        [request.code, request.optimizationLevel, request.debugLevel, request.outputFormat, Number(request.showRemarks)]);
+      return { type: request.type, result: JSON.parse(result) };
+    }
   }
 }
 
-// Helper to send response with requestId
-function respond(requestId: string, response: WorkerResponse): void {
-  self.postMessage({ ...response, requestId });
-}
-
-// Handle messages from main thread
-self.onmessage = async (e: MessageEvent<WorkerRequest & { requestId: string }>) => {
+self.onmessage = async (e: MessageEvent<WorkerRequest & { requestId: number }>) => {
   const { requestId, ...request } = e.data;
-  
   try {
-    switch (request.type) {
-      case 'init': {
-        // Store the pre-compiled WebAssembly.Module from main thread
-        compiledWasmModule = request.wasmModule;
-        await loadModule();
-        respond(requestId, { type: 'ready' });
-        break;
-      }
-      
-      case 'execute': {
-        const module = await loadModule();
-        const startTime = performance.now();
-        const resultJson = module.ccall('luau_execute', 'string', ['string'], [request.code]);
-        const elapsed = performance.now() - startTime;
-        if (!resultJson) {
-          respond(requestId, { 
-            type: 'execute', 
-            result: { success: false, output: '', error: 'No result returned from execution' },
-            elapsed
-          });
-        } else {
-          const parsed = JSON.parse(resultJson) as ExecuteResult;
-          respond(requestId, { type: 'execute', result: parsed, elapsed });
-        }
-        break;
-      }
-      
-      case 'getDiagnostics': {
-        const module = await loadModule();
-        const startTime = performance.now();
-        const resultJson = module.ccall('luau_get_diagnostics', 'string', ['string'], [request.code]);
-        const elapsed = performance.now() - startTime;
-        const result = JSON.parse(resultJson) as DiagnosticsResult;
-        respond(requestId, { type: 'getDiagnostics', result, elapsed });
-        break;
-      }
-      
-      case 'autocomplete': {
-        const module = await loadModule();
-        const resultJson = module.ccall('luau_autocomplete', 'string', ['string', 'number', 'number'], [request.code, request.line, request.col]);
-        const result = JSON.parse(resultJson) as AutocompleteResult;
-        respond(requestId, { type: 'autocomplete', result });
-        break;
-      }
-      
-      case 'hover': {
-        const module = await loadModule();
-        const resultJson = module.ccall('luau_hover', 'string', ['string', 'number', 'number'], [request.code, request.line, request.col]);
-        const result = JSON.parse(resultJson) as HoverResult;
-        respond(requestId, { type: 'hover', result });
-        break;
-      }
-      
-      case 'getModules': {
-        const module = await loadModule();
-        const resultJson = module.ccall('luau_get_modules', 'string', [], []);
-        const result = JSON.parse(resultJson) as { modules: string[] };
-        respond(requestId, { type: 'getModules', result });
-        break;
-      }
-      
-      case 'setMode': {
-        const module = await loadModule();
-        module.ccall('luau_set_mode', null, ['number'], [request.mode]);
-        respond(requestId, { type: 'setMode', success: true });
-        break;
-      }
-      
-      case 'setSolver': {
-        const module = await loadModule();
-        module.ccall('luau_set_solver', null, ['boolean'], [request.isNew]);
-        respond(requestId, { type: 'setSolver', success: true });
-        break;
-      }
-      
-      case 'setLints': {
-        const module = await loadModule();
-        module.ccall("luau_set_lints", null, ['string'], [request.serializedLints]);
-        respond(requestId, { type: 'setLints', success: true });
-        break;
-      }
-      
-      case 'getLints': {
-        const module = await loadModule();
-        const resultJson = module.ccall("luau_get_lints", 'string', [], []);
-        const result = JSON.parse(resultJson) as LintsResult;
-        respond(requestId, { type: 'getLints', result });
-        break;
-      }
-      
-      case 'setFFlags': {
-        const module = await loadModule();
-        module.ccall('luau_set_fflags', null, ['string'], [request.serializedFlags]);
-        respond(requestId, { type: 'setFFlags', success: true });
-        break;
-      }
-      
-      case 'getBytecode': {
-        const module = await loadModule();
-        const resultJson = module.ccall(
-          'luau_dump_bytecode',
-          'string',
-          ['string', 'number', 'number', 'number', 'number'],
-          [request.code, request.optimizationLevel, request.debugLevel, request.outputFormat, request.showRemarks ? 1 : 0]
-        );
-        const result = JSON.parse(resultJson);
-        respond(requestId, { type: 'getBytecode', result });
-        break;
-      }
-      
-      case 'registerModules': {
-        const module = await loadModule();
-        // Clear existing modules first
-        module.ccall('luau_clear_modules', null, [], []);
-        // Register each module
-        for (const [name, content] of Object.entries(request.modules)) {
-          registerFile(module, name, content, 'luau_add_module');
-        }
-        respond(requestId, { type: 'registerModules', success: true });
-        break;
-      }
-      
-      case 'registerSources': {
-        const module = await loadModule();
-        // Replace the full analysis source set so renames/deletes are reflected.
-        module.ccall('luau_clear_sources', null, [], []);
-        for (const [name, content] of Object.entries(request.sources)) {
-          registerFile(module, name, content, 'luau_set_source');
-        }
-        respond(requestId, { type: 'registerSources', success: true });
-        break;
-      }
-      
-      default: {
-        const exhaustiveCheck: never = request;
-        respond(requestId, { type: 'error', error: `Unknown request type: ${(exhaustiveCheck as WorkerRequest).type}` });
-        break;
-      }
-    }
+    const response = request.type === 'init' ? await initialize(request.config) : handle(request);
+    self.postMessage({ ...response, requestId });
   } catch (error) {
-    let errorMsg = 'Unknown error';
-    if (error instanceof Error) {
-      errorMsg = error.message;
-    } else if (typeof error === 'number') {
-      errorMsg = `Uncaught exception (code: ${error})`;
-    } else {
-      errorMsg = String(error);
-    }
-    respond(requestId, { type: 'error', error: errorMsg });
+    self.postMessage({
+      type: 'error',
+      error: error instanceof Error ? error.message : String(error),
+      requestId,
+    } satisfies WorkerResponse & { requestId: number });
   }
 };

@@ -26,7 +26,7 @@ export function preloadDynamicChunks(): Plugin {
       }
 
       const preloads = [...files].map(
-        (fileName) => `<link rel="modulepreload" crossorigin href="/${fileName}">`
+        (fileName) => `<link rel="modulepreload" crossorigin href="./${fileName}">`
       );
 
       if (preloads.length === 0) return html;

@@ -2,7 +2,7 @@
  * Luau WASM Module Types
  */
 
-import type { LuauValue } from '$lib/utils/output';
+import type { OutputLine } from '$lib/utils/output';
 
 export interface LuauDiagnostic {
   kind: 'error' | 'lint';
@@ -32,7 +32,7 @@ export interface LuauLint {
 export interface ExecuteResult {
   success: boolean;
   output: string;
-  prints?: LuauValue[][];
+  prints?: OutputLine[];
   error?: string;
 }
 
@@ -66,10 +66,11 @@ export interface LintsResult {
 /** The Emscripten module interface */
 export interface LuauWasmModule {
   // Execution
-  ccall(name: 'luau_execute', returnType: 'string', argTypes: ['string'], args: [string]): string;
+  ccall(name: 'luau_execute', returnType: 'string', argTypes: ['string', 'array', 'number', 'string'], args: [string, Uint8Array, number, string]): string;
   
   // Module management (for require support)
   ccall(name: 'luau_add_module', returnType: null, argTypes: ['string', 'string'], args: [string, string]): void;
+  ccall(name: 'luau_add_library', returnType: null, argTypes: ['string', 'string'], args: [string, string]): void;
   ccall(name: 'luau_clear_modules', returnType: null, argTypes: [], args: []): void;
   ccall(name: 'luau_get_modules', returnType: 'string', argTypes: [], args: []): string;
   ccall(name: 'luau_set_source', returnType: null, argTypes: ['string', 'string'], args: [string, string]): void;
@@ -87,6 +88,7 @@ export interface LuauWasmModule {
   ccall(name: 'luau_set_solver', returnType: null, argTypes: ['boolean'], args: [boolean]): void;
   ccall(name: 'luau_set_lints', returnType: null, argTypes: ['string'], args: [string]): void;
   ccall(name: 'luau_set_fflags', returnType: null, argTypes: ['string'], args: [string]): void;
+  ccall(name: 'luau_get_fflag_defaults', returnType: 'string', argTypes: [], args: []): string;
   
   // Bytecode
   ccall(name: 'luau_dump_bytecode', returnType: 'string', argTypes: ['string', 'number', 'number', 'number', 'number'], args: [string, number, number, number, number]): string;

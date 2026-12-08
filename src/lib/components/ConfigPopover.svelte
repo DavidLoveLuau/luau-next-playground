@@ -21,6 +21,24 @@
   import { getAllLints } from "$lib/luau/wasm";
   import Button from '$lib/components/Button.svelte';
   import { Icon } from '$lib/icons';
+  import FFlagsSettings from './FFlagsSettings.svelte';
+  import { onMount } from 'svelte';
+
+  let tab = $state<'settings' | 'fflags'>('settings');
+  let language = $state<'en' | 'ru'>('en');
+  const russian = $derived(language === 'ru');
+
+  onMount(() => {
+    try { if (localStorage.getItem('luau-next-design-language') === 'ru') chooseLanguage('ru'); }
+    catch { /* Use English if storage is unavailable. */ }
+  });
+
+  function chooseLanguage(value: 'en' | 'ru') {
+    language = value;
+    document.documentElement.lang = value;
+    try { localStorage.setItem('luau-next-design-language', value); }
+    catch { /* Keep the current selection in memory. */ }
+  }
 
   const modeOptions: { value: LuauMode; label: string; description: string }[] = [
     { value: 'strict', label: 'Strict', description: 'Full type checking' },
@@ -84,7 +102,7 @@
   size="sm" 
   variant="ghost" 
   class="config-trigger w-8 sm:w-9 px-0" 
-  title="Settings"
+  title={russian ? 'Настройки' : 'Settings'}
   popovertarget="config-popover"
 >
   <Icon name="gear" size={16} />
@@ -97,18 +115,58 @@
   class="config-popover m-0 w-80 max-h-[80vh] overflow-y-auto rounded-lg border border-(--border-color) bg-(--bg-secondary) p-4 shadow-xl"
 >
   <div class="space-y-4">
-    <div>
-      <h3 class="text-sm font-semibold text-(--text-primary) mb-1">Settings</h3>
-      <p class="text-xs text-(--text-muted)">Configure editor, type checking, lints, and compiler</p>
+    <nav class="flex gap-1 border-b border-(--border-color)" aria-label={russian ? 'Разделы настроек' : 'Settings sections'}>
+      {#each (['settings', 'fflags'] as const) as section}
+        <button
+          type="button"
+          class="settings-tab px-2 py-1.5 text-xs text-(--text-secondary)"
+          aria-pressed={tab === section}
+          onclick={() => tab = section}
+        >{section === 'fflags' ? 'FFlags' : russian ? 'Настройки' : 'Settings'}</button>
+      {/each}
+    </nav>
+    <div hidden={tab !== 'fflags'}>
+      <FFlagsSettings {russian} />
     </div>
+    {#if tab === 'settings'}
+    <div>
+      <h3 class="text-sm font-semibold text-(--text-primary) mb-1">{russian ? 'Настройки' : 'Settings'}</h3>
+      <p class="text-xs text-(--text-muted)">{russian ? 'Редактор, проверка типов, линтер и компилятор' : 'Configure editor, type checking, lints, and compiler'}</p>
+    </div>
+
+    <fieldset class="space-y-2">
+      <legend class="text-xs font-semibold text-(--text-secondary) uppercase tracking-wide">Language</legend>
+      <div class="grid grid-cols-2 gap-1">
+        {#each (['ru', 'en'] as const) as option}
+          {@const label = option === 'ru' ? 'Русский' : 'English'}
+          <label
+            class="flex cursor-pointer items-center justify-between gap-2 rounded-md border px-2 py-1.5
+              {language === option ? 'border-(--accent) bg-(--bg-tertiary)' : 'border-transparent hover:bg-(--bg-tertiary)'}"
+            title={label}
+          >
+            <span class="country-flag {option}" aria-hidden="true"></span>
+            <input
+              type="checkbox"
+              aria-label={label}
+              checked={language === option}
+              onchange={(event) => {
+                chooseLanguage(option);
+                event.currentTarget.checked = true;
+              }}
+              class="size-4 cursor-pointer rounded accent-(--accent)"
+            />
+          </label>
+        {/each}
+      </div>
+    </fieldset>
 
     <!-- Type Checking Section -->
     <div class="space-y-3">
-      <span class="text-xs font-semibold text-(--text-secondary) uppercase tracking-wide">Type Checking</span>
+      <span class="text-xs font-semibold text-(--text-secondary) uppercase tracking-wide">{russian ? 'Проверка типов' : 'Type Checking'}</span>
       
       <!-- Mode Selection -->
       <div class="space-y-1.5">
-        <span class="text-xs text-(--text-muted)">Mode</span>
+        <span class="text-xs text-(--text-muted)">{russian ? 'Режим' : 'Mode'}</span>
         <div class="flex gap-1">
           {#each modeOptions as option}
             {@const isSelected = $settings.mode === option.value}
@@ -129,7 +187,7 @@
 
       <!-- Solver Selection -->
       <div class="space-y-1.5">
-        <span class="text-xs text-(--text-muted)">Solver</span>
+        <span class="text-xs text-(--text-muted)">{russian ? 'Решатель' : 'Solver'}</span>
         <div class="flex gap-1">
           {#each solverOptions as option}
             {@const isSelected = $settings.solver === option.value}
@@ -153,11 +211,11 @@
 
     <!-- Compiler Section -->
     <div class="space-y-3">
-      <span class="text-xs font-semibold text-(--text-secondary) uppercase tracking-wide">Compiler</span>
+      <span class="text-xs font-semibold text-(--text-secondary) uppercase tracking-wide">{russian ? 'Компилятор' : 'Compiler'}</span>
       
       <!-- Optimization Level -->
       <div class="space-y-1.5">
-        <span class="text-xs text-(--text-muted)">Optimization</span>
+        <span class="text-xs text-(--text-muted)">{russian ? 'Оптимизация' : 'Optimization'}</span>
         <div class="flex gap-1">
           {#each optimizationOptions as option}
             {@const isSelected = $settings.optimizationLevel === option.value}
@@ -178,7 +236,7 @@
 
       <!-- Debug Level -->
       <div class="space-y-1.5">
-        <span class="text-xs text-(--text-muted)">Debug Info</span>
+        <span class="text-xs text-(--text-muted)">{russian ? 'Отладочная информация' : 'Debug Info'}</span>
         <div class="flex gap-1">
           {#each debugOptions as option}
             {@const isSelected = $settings.debugLevel === option.value}
@@ -199,7 +257,7 @@
 
       <!-- Output Format -->
       <div class="space-y-1.5">
-        <span class="text-xs text-(--text-muted)">Output Format</span>
+        <span class="text-xs text-(--text-muted)">{russian ? 'Формат вывода' : 'Output Format'}</span>
         <div class="flex gap-1">
           {#each outputFormat as option}
             {@const isSelected = $settings.outputFormat === option.value}
@@ -226,7 +284,7 @@
           onchange={(e) => setCompilerRemarks(e.currentTarget.checked)}
           class="w-4 h-4 rounded border-(--border-color) bg-(--bg-tertiary) accent-(--accent)"
         />
-        <span class="text-xs text-(--text-secondary)">Show compiler remarks</span>
+        <span class="text-xs text-(--text-secondary)">{russian ? 'Показывать заметки компилятора' : 'Show compiler remarks'}</span>
       </label>
     </div>
 
@@ -234,15 +292,15 @@
 
     <!-- Lints Section -->
     <div class="space-y-3">
-      <span class="text-xs font-semibold text-(--text-secondary) uppercase tracking-wide">Lints</span>
+      <span class="text-xs font-semibold text-(--text-secondary) uppercase tracking-wide">{russian ? 'Линтер' : 'Lints'}</span>
 
       <!-- Enabled Lints -->
       <div class="space-y-1.5">
-        <span class="text-xs text-(--text-muted)">Enabled Lints</span>
+        <span class="text-xs text-(--text-muted)">{russian ? 'Включённые правила' : 'Enabled Lints'}</span>
 
         <div class="flex flex-col p-2 bg-(--bg-tertiary) max-h-[30vh] border-(--border-color) border rounded-md space-y-1">
           {#await getAllLints}
-            <p class="text-xs text-(--text-secondary)">Loading lint options...</p>
+            <p class="text-xs text-(--text-secondary)">{russian ? 'Загрузка правил…' : 'Loading lint options...'}</p>
           {:then allLints} {#if allLints.length > 0}
             {@const currentLints = $settings.lints}
 
@@ -253,7 +311,7 @@
                 onchange={(e) => handleSetLintEnabled('all', e.currentTarget.checked)}
                 class="w-4 h-4 rounded border-(--border-color) bg-(--bg-tertiary) accent-(--accent)"
               />
-              <span class="text-xs text-(--text-secondary)">All lints enabled</span>
+              <span class="text-xs text-(--text-secondary)">{russian ? 'Все правила включены' : 'All lints enabled'}</span>
             </label>
 
             <div class="border-t border-(--border-color)"></div>
@@ -274,9 +332,9 @@
               {/each}
             </div>
           {:else}
-            <p class="text-xs text-(--text-secondary)">No available lint options were found.</p>
+            <p class="text-xs text-(--text-secondary)">{russian ? 'Нет доступных правил.' : 'No available lint options were found.'}</p>
           {/if} {:catch error}
-            <p class="text-xs text-red-500">Failed to fetch Luau lint options!</p>
+            <p class="text-xs text-red-500">{russian ? 'Не удалось загрузить правила Luau.' : 'Failed to fetch Luau lint options!'}</p>
             <p class="text-xs text-(--text-secondary)">{error}</p>
           {/await}
         </div>
@@ -287,11 +345,11 @@
 
     <!-- Editor Section -->
     <div class="space-y-3">
-      <span class="text-xs font-semibold text-(--text-secondary) uppercase tracking-wide">Editor</span>
+      <span class="text-xs font-semibold text-(--text-secondary) uppercase tracking-wide">{russian ? 'Редактор' : 'Editor'}</span>
 
       <!-- Keybindings -->
       <div class="space-y-1.5">
-        <label for="keybindings-select" class="text-xs text-(--text-muted)">Keybindings</label>
+        <label for="keybindings-select" class="text-xs text-(--text-muted)">{russian ? 'Клавиши' : 'Keybindings'}</label>
         <select
           id="keybindings-select"
           value={$keybindings}
@@ -304,10 +362,46 @@
         </select>
       </div>
     </div>
+    {/if}
   </div>
 </div>
 
 <style>
+  .settings-tab[aria-pressed='true'] {
+    box-shadow: inset 0 -2px var(--accent);
+    color: var(--text-primary);
+  }
+
+  .country-flag {
+    position: relative;
+    width: 27px;
+    height: 18px;
+    border-radius: 2px;
+    box-shadow: 0 0 0 1px var(--border-color);
+  }
+
+  .country-flag.ru {
+    background: linear-gradient(#fff 33.33%, #1846a5 33.33% 66.66%, #d22630 66.66%);
+  }
+
+  .country-flag.en {
+    width: 34px;
+    background: repeating-linear-gradient(to bottom, #b22234 0 calc(100% / 13), #fff calc(100% / 13) calc(200% / 13));
+  }
+
+  .country-flag.en::before {
+    content: '';
+    position: absolute;
+    inset: 0 auto auto 0;
+    width: 40%;
+    height: calc(700% / 13);
+    border-top-left-radius: inherit;
+    background:
+      radial-gradient(circle, #fff 18%, transparent 28%) 0 0 / 2.3px 2px,
+      radial-gradient(circle, #fff 18%, transparent 28%) 1.15px 1px / 2.3px 2px,
+      #3c3b6e;
+  }
+
   :global(.config-trigger) {
     anchor-name: --config-trigger;
   }

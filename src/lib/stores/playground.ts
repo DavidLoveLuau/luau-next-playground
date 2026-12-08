@@ -83,6 +83,7 @@ const initialState = getInitialState();
 
 // Stores - initialized with URL state if available
 export const files = writable<Record<string, string>>(initialState.files);
+export const scriptInput = writable('');
 export const activeFile = writable<string>(initialState.activeFile);
 export const output = writable<OutputLine[]>([]);
 export const isRunning = writable<boolean>(false);

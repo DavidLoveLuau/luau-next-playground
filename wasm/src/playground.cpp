@@ -28,6 +28,8 @@
 #include "Luau/Compiler.h"
 #include "Luau/Config.h"
 #include "Luau/Frontend.h"
+#include "Luau/ExperimentalFlags.h"
+#include "Luau/Flags.h"
 #include "Luau/Linter.h"
 #include "Luau/Module.h"
 #include "Luau/ModuleResolver.h"
@@ -37,13 +39,11 @@
 #include "Luau/ToString.h"
 #include "Luau/TypeInfer.h"
 
-// this is defined in a unit we exclude in our build system, so I guess we can do this.
-LUAU_FASTFLAGVARIABLE(LuauCodegenProtectData)
-
 // Luau VM headers
 #include "lua.h"
 #include "lualib.h"
 #include "luacode.h"
+#include "browser_io.h"
 
 #ifdef __EMSCRIPTEN__
 #include <emscripten.h>
@@ -102,6 +102,7 @@ static std::string g_outputBuffer;
 
 // Module storage for require support
 static std::unordered_map<std::string, std::string> g_modules;
+static std::unordered_map<std::string, std::string> g_libraries;
 
 const char* setResult(std::string result) {
     g_resultBuffer = std::move(result);
@@ -280,7 +281,21 @@ static void serializeValueToJson(lua_State* L, int idx, std::string& out, std::v
     }
 }
 
-static std::vector<std::string> g_printCalls;
+struct OutputEntry {
+    std::string text;
+    std::string valuesJson;
+    bool error;
+};
+
+static std::vector<OutputEntry> g_outputEntries;
+
+static void playgroundWrite(std::string text, bool error) {
+    if (!g_outputEntries.empty() && g_outputEntries.back().valuesJson.empty() && g_outputEntries.back().error == error) {
+        g_outputEntries.back().text += text;
+        return;
+    }
+    g_outputEntries.push_back({std::move(text), {}, error});
+}
 
 static int playgroundPrint(lua_State* L) {
     int n = lua_gettop(L);
@@ -292,7 +307,7 @@ static int playgroundPrint(lua_State* L) {
         serializeValueToJson(L, i, valuesJson, seen);
     }
     valuesJson += "]";
-    g_printCalls.push_back(valuesJson);
+    g_outputEntries.push_back({{}, std::move(valuesJson), false});
     
     // Plain text fallback
     std::string line;
@@ -354,6 +369,8 @@ static bool hasExplicitModuleExtension(const std::string& path) {
 
 // Resolve a module path in a flat filesystem (no directories, no aliases).
 static ModuleLookupResult findFlatModule(const std::string& moduleName) {
+    if (g_libraries.count(moduleName))
+        return {ModuleLookupStatus::Found, moduleName};
     std::string normalized = normalizeModulePath(moduleName);
     if (normalized.empty())
         return {ModuleLookupStatus::NotFound, ""};
@@ -430,6 +447,14 @@ static luarequire_NavigateResult requireJumpToAlias(lua_State* L, void* ctx, con
     return NAVIGATE_NOT_FOUND;
 }
 
+static luarequire_NavigateResult requireAliasOverride(lua_State*, void* ctx, const char* alias) {
+    const std::string_view name(alias);
+    if (name != "std" && name != "lute")
+        return NAVIGATE_NOT_FOUND;
+    static_cast<PlaygroundRequireContext*>(ctx)->currentModule = "@" + std::string(name) + "/";
+    return NAVIGATE_SUCCESS;
+}
+
 static luarequire_NavigateResult requireToParent(lua_State* L, void* ctx) {
     (void)L;
 
@@ -448,11 +473,11 @@ static luarequire_NavigateResult requireToChild(lua_State* L, void* ctx, const c
     if (!requireCtx || !name || !*name)
         return NAVIGATE_NOT_FOUND;
 
-    // Flat filesystem: navigating "down" from a file implies directories, which are unsupported.
-    if (!requireCtx->currentModule.empty())
+    const auto& parent = requireCtx->currentModule;
+    if (!parent.empty() && parent != "@std/" && parent != "@lute/")
         return NAVIGATE_NOT_FOUND;
 
-    ModuleLookupResult lookup = findFlatModule(name);
+    ModuleLookupResult lookup = findFlatModule(parent + name);
     if (lookup.status == ModuleLookupStatus::Ambiguous)
         return NAVIGATE_AMBIGUOUS;
     if (lookup.status != ModuleLookupStatus::Found)
@@ -531,8 +556,11 @@ static int requireLoad(lua_State* L, void* ctx, const char* path, const char* ch
     if (lookup.status != ModuleLookupStatus::Found)
         luaL_error(L, "module '%s' not found", path ? path : "<unknown>");
 
-    auto it = g_modules.find(lookup.moduleName);
-    if (it == g_modules.end())
+    if (BrowserIO::loadLibrary(L, lookup.moduleName))
+        return 1;
+    const auto& sources = g_libraries.count(lookup.moduleName) ? g_libraries : g_modules;
+    auto it = sources.find(lookup.moduleName);
+    if (it == sources.end())
         luaL_error(L, "module '%s' not found", path ? path : "<unknown>");
 
     const std::string& source = it->second;
@@ -598,6 +626,7 @@ static void playgroundRequireConfigInit(luarequire_Configuration* config) {
     config->is_require_allowed = requireIsAllowed;
     config->reset = requireReset;
     config->jump_to_alias = requireJumpToAlias;
+    config->to_alias_override = requireAliasOverride;
     config->to_parent = requireToParent;
     config->to_child = requireToChild;
     config->is_module_present = requireIsModulePresent;
@@ -710,6 +739,10 @@ EXPORT void luau_clear_modules() {
     g_modules.clear();
 }
 
+EXPORT void luau_add_library(const char* name, const char* source) {
+    g_libraries[name] = source;
+}
+
 /**
  * Get list of available modules for autocomplete.
  * Returns: { "modules": ["name1", "name2", ...] }
@@ -727,6 +760,11 @@ EXPORT const char* luau_get_modules() {
         first = false;
         json << ::json::string(name);
     }
+    for (const auto& [name, _] : g_libraries) {
+        if (!first) json << ",";
+        first = false;
+        json << ::json::string(name);
+    }
     
     json << "]}";
     return setResult(json.str());
@@ -734,9 +772,13 @@ EXPORT const char* luau_get_modules() {
 
 static std::string buildPrintsJson() {
     std::string prints = "[";
-    for (size_t i = 0; i < g_printCalls.size(); i++) {
+    for (size_t i = 0; i < g_outputEntries.size(); i++) {
         if (i > 0) prints += ",";
-        prints += g_printCalls[i];
+        const auto& entry = g_outputEntries[i];
+        prints += entry.error ? "{\"type\":\"error\"" : "{\"type\":\"log\"";
+        prints += ",\"text\":" + json::string(entry.text);
+        if (!entry.valuesJson.empty()) prints += ",\"values\":" + entry.valuesJson;
+        prints += "}";
     }
     prints += "]";
     return prints;
@@ -746,10 +788,11 @@ static std::string buildPrintsJson() {
  * Execute Luau code and return the output as JSON.
  * Returns: { "success": bool, "output": string, "prints": [[LuauValue]], "error": string? }
  */
-EXPORT const char* luau_execute(const char* code) {
+EXPORT const char* luau_execute(const char* code, const char* input, size_t inputSize, const char* fileName) {
     g_outputBuffer.clear();
-    g_printCalls.clear();
+    g_outputEntries.clear();
     
+    BrowserIO::Session io{{input ? input : "", inputSize}, playgroundWrite};
     // Create a new Lua state
     std::unique_ptr<lua_State, decltype(&lua_close)> globalState(luaL_newstate(), lua_close);
     if (!globalState) {
@@ -760,6 +803,7 @@ EXPORT const char* luau_execute(const char* code) {
     lua_State* GL = globalState.get();
 
     // Set up sandboxed globals and require callbacks.
+    BrowserIO::attach(GL, io, g_modules);
     registerPlaygroundGlobals(GL, &requireCtx);
 
     // Execute user code in its own sandboxed script thread.
@@ -779,7 +823,8 @@ EXPORT const char* luau_execute(const char* code) {
     }
     
     // Load the bytecode (function goes on top of error handler)
-    int loadResult = luau_load(scriptThread, "=main", bytecode, bytecodeSize, 0);
+    const std::string chunkName = "=" + std::string(fileName);
+    int loadResult = luau_load(scriptThread, chunkName.c_str(), bytecode, bytecodeSize, 0);
     free(bytecode);
     
     if (loadResult != 0) {
@@ -933,9 +978,8 @@ public:
     
     // Resolve a require path using strict flat-playground semantics.
     std::pair<bool, std::string> resolveRequirePath(const std::string& path) const {
-        // No aliasing in playground.
         if (!path.empty() && path[0] == '@')
-            return {false, ""};
+            return {g_libraries.count(path) != 0, path};
 
         // Require-by-string must be explicit. Flat filesystem supports only ./foo...
         if (path.rfind("./", 0) != 0)
@@ -994,6 +1038,8 @@ public:
     }
     
     std::optional<Luau::SourceCode> readSource(const Luau::ModuleName& name) override {
+        if (auto library = g_libraries.find(name); library != g_libraries.end())
+            return Luau::SourceCode{library->second, Luau::SourceCode::Module};
         auto [found, resolvedName] = resolveSourceName(name);
         if (found) {
             auto it = sources.find(resolvedName);
@@ -1198,6 +1244,7 @@ static void ensureAnalysisInit() {
     options.retainFullTypeGraphs = true;
     options.runLintChecks = true;
     options.enabledLintWarnings = g_lintOptions;
+    g_configResolver->config.enabledLint = g_lintOptions;
     
     g_frontend = std::make_unique<Luau::Frontend>(
         g_useNewSolver ? Luau::SolverMode::New : Luau::SolverMode::Old,
@@ -1307,6 +1354,22 @@ EXPORT void luau_set_lints(const char* serializedLints) {
 /**
  * Apply Luau fast flags/ints serialized as newline-delimited "Name=Value" entries.
  */
+EXPORT const char* luau_get_fflag_defaults() {
+    static const std::string defaults = [] {
+        setLuauFlagsDefault();
+        std::string result = "{";
+        for (auto* flag = Luau::FValue<bool>::list; flag; flag = flag->next) {
+            if (result.size() > 1) result += ',';
+            const std::string name = flag->name;
+            result += json::string(name) + ":{\"enabled\":" + json::boolean(flag->value) +
+                ",\"experimental\":" + json::boolean(Luau::isAnalysisFlagExperimental(flag->name) ||
+                    name.find("Experimental") != std::string::npos) + "}";
+        }
+        return result + "}";
+    }();
+    return defaults.c_str();
+}
+
 EXPORT void luau_set_fflags(const char* serializedFlags) {
     if (!serializedFlags || !*serializedFlags)
         return;

@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount, onDestroy } from 'svelte';
   import { files, activeFile, updateFile } from '$lib/stores/playground';
+  import { serializedFFlags } from '$lib/stores/fflags';
   import { get } from 'svelte/store';
 
   let editorContainer: HTMLDivElement;
@@ -27,6 +28,10 @@
 
   onDestroy(() => {
     editorModule?.destroyEditor();
+  });
+
+  $effect(() => {
+    if (!isLoading && $serializedFFlags !== undefined) editorModule?.refreshDiagnostics();
   });
 
   // React to active file changes

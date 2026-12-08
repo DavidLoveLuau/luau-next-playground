@@ -125,7 +125,7 @@
             </div>
           {:else}
             <div 
-              class="leading-relaxed break-all
+              class="leading-relaxed break-all whitespace-pre-wrap
                 {isStack ? 'pl-4 opacity-80 text-error-500' : ''}
                 {line.type === 'error' && !isStack ? 'text-error-500' : ''}
                 {line.type === 'warn' ? 'text-warning-500' : ''}

@@ -24,47 +24,44 @@ A browser-based Luau code playground with execution and IDE features.
 - **Editor**: CodeMirror 6 with custom Luau language mode
 - **Runtime**: Luau compiled to WebAssembly
 
-## Getting Started
+## Local build
 
-### Prerequisites
+Use Node.js 24, CMake 3.21+, Ninja, and Emscripten SDK 4.0.23. The tested Luau-Next revision is `cdbde3404832cbee3e73c25aebcf160c5f5d5498`, based on Luau 0.748. Set `LUAU_SOURCE_DIR` to your Luau-Next checkout and `EMSDK` to your Emscripten SDK directory. Install and activate SDK version `4.0.23`, then run these commands from the playground repository root.
 
-- Node.js 18+
-- npm or pnpm
-
-### Development
-
-```bash
-# Install dependencies
-npm install
-
-# Start dev server
-npm run dev
-
-# Build for production
+```powershell
+npm ci
 npm run build
-
-# Preview production build
+npm run check
+npm test
+npm run test:browser
 npm run preview
 ```
 
-### Building the WASM Module
+Open the Local address printed by Vite. If dependencies are already installed, start at `npm run build`. On Windows, close the playground dev server before reinstalling dependencies because it can hold native dependencies open. The browser test uses installed Edge by default. Set `BROWSER_CHANNEL=chrome` in your environment to use Chrome. For development, run `npm run build:wasm` after changing the fork or bridge, then `npm run dev`.
 
-The Luau WASM module needs to be built separately using Emscripten:
+The production output is `dist/`. Serve it over HTTP(S) with `.wasm` served as `application/wasm`. Assets use relative paths for GitHub Pages project URLs. GitHub Actions packages the checked-in WASM and its paired loader. Regenerate both with the local build after changing the fork or bridge.
 
-```bash
-cd wasm
+## FFlags
 
-# Install Emscripten if not already installed
-# See: https://emscripten.org/docs/getting_started/downloads.html
+The browser lists the boolean flags linked into its WebAssembly build. Defaults come from the fork's CLI policy, including the experimental flags it leaves off. Settings, Run, Check, and Bytecode use the same local overrides. Reset clears them. The playground continues to read the existing saved settings and keeps flags as browser preferences. Shared URLs still use the existing format.
 
-# Activate Emscripten
-source ~/emsdk/emsdk_env.sh  # Adjust path as needed
+## Lute in the browser
 
-# Build
-./build.sh release
-```
+The bundled sources are from Lute `v1.0.1-nightly.20261205` (`adbad029d3864298e2d23773e1108146bab94183`), which uses Luau 0.748. **Try example** loads a program that reads two Input lines, writes `greeting.txt` and prints its contents. Input is a snapshot for the current Run. The editor tabs seed a new virtual root for each Run. Writes and deletes affect only that run's copy.
 
-The built WASM file will be copied to `public/wasm/`.
+| Import | Available API |
+| --- | --- |
+| `@std/io` | `input(prompt?)`, `write(...)`, `ewrite(...)`. Input returns one line without its terminator. |
+| `@lute/io` | `read()`, `write(...)`, `ewrite(...)`. Read returns one line with its terminator if present, or an empty string after EOF. LF, CRLF and CR are supported. Output and errors appear in Output. |
+| `@std/fs` | `open`, `read`, `write`, `close`, `exists`, `remove`, `readFileToString`, `writeStringToFile`. |
+| `@lute/fs` | `open`, `read`, `write`, `close`, `exists`, `remove`. File modes are `r`, `w`, `x`, `a` and their `+` variants. |
+| `@std/json`, `@std/stringext`, `@std/tableext` | The upstream Luau implementations and their exports. |
+
+Upstream `@std/fs` also depends on `@std/path`, `@std/system` and `@batteries/collections/deque`. The browser adapter exposes the subset above over its virtual filesystem. It takes string names for regular files in a flat root (`file.txt`, `./file.txt`, `/file.txt`). Directory operations, metadata, links, watchers and buffer-offset reads are unavailable. The project still supports `require("./file")` for editor modules. A file written during Run is data for the filesystem APIs.
+
+Imports outside the table report a module resolution error. This covers the OS and process APIs, TCP/UDP and servers, Lute's network client and libuv scheduler, system clocks exposed by Lute, native/host filesystem operations, package loading, and other native extensions. The browser build runs without a backend.
+
+The bundled source is distributed under the Lute license. [Pinned release](https://github.com/luau-lang/lute/releases/tag/v1.0.1-nightly.20261205) · [License](public/wasm/LUTE-LICENSE.txt).
 
 ## API
 

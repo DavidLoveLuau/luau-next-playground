@@ -95,7 +95,12 @@ function toRequirePathCompletions(modules: string[], currentFile: string): strin
     return created;
   };
 
+  const completions: string[] = [];
   for (const mod of modules) {
+    if (/^@(std|lute)\//.test(mod)) {
+      completions.push(mod);
+      continue;
+    }
     if (!mod || mod === 'main' || mod === 'main.luau' || mod.includes('/')) continue;
     if (mod === currentFile) continue;
     if (mod.replace(/\.(luau|lua)$/, '') === currentBase) continue;
@@ -109,7 +114,6 @@ function toRequirePathCompletions(modules: string[], currentFile: string): strin
     }
   }
 
-  const completions: string[] = [];
   for (const [base, info] of variants) {
     const count = Number(info.exact) + Number(info.luau) + Number(info.lua);
 

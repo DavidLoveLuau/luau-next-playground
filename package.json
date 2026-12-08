@@ -8,12 +8,13 @@
   "scripts": {
     "dev": "vite",
     "sync:grammar": "node scripts/sync-textmate-grammar.mjs",
-    "build:wasm": "cd wasm && ./build.sh",
+    "build:wasm": "node scripts/build-wasm.mjs",
     "prebuild": "npm run build:wasm",
     "build": "vite build",
     "preview": "vite preview",
     "check": "svelte-check --tsconfig ./tsconfig.app.json && tsc -p tsconfig.node.json",
-    "test": "node --experimental-strip-types --test src/**/*.test.ts"
+    "test": "node --experimental-strip-types --test src/**/*.test.ts",
+    "test:browser": "node scripts/browser-test.mjs"
   },
   "devDependencies": {
     "@sveltejs/vite-plugin-svelte": "^7.0.0",
@@ -21,6 +22,7 @@
     "@tsconfig/svelte": "^5.0.8",
     "@types/node": "^24.10.1",
     "oniguruma-to-es": "^4.3.4",
+    "playwright-core": "1.61.1",
     "svelte": "^5.53.11",
     "svelte-check": "^4.4.5",
     "tailwindcss": "^4.2.1",

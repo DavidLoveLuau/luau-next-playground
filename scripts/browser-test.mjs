@@ -1,0 +1,185 @@
+import assert from 'node:assert/strict';
+import { chromium } from 'playwright-core';
+import { preview } from 'vite';
+
+const base = '/luau-next-playground/';
+const server = await preview({
+  configFile: false,
+  base,
+  preview: { host: '127.0.0.1', port: 0 },
+});
+
+try {
+  const browser = await chromium.launch({ channel: process.env.BROWSER_CHANNEL ?? 'msedge' });
+  try {
+    const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+    page.setDefaultTimeout(10_000);
+    const pageErrors = [];
+    const externalRequests = [];
+    page.on('pageerror', (error) => pageErrors.push(error.message));
+    await page.route('**/*', (route) => {
+      if (new URL(route.request().url()).hostname === '127.0.0.1') return route.continue();
+      externalRequests.push(route.request().url());
+      return route.abort();
+    });
+
+    const url = 'http://127.0.0.1:' + server.httpServer.address().port + base;
+    await page.goto(url);
+
+    const editor = page.locator('.cm-content');
+    const run = page.getByRole('button', { name: 'Run code', exact: true });
+    const check = page.getByRole('button', { name: 'Check code for errors', exact: true });
+    const settings = page.getByTitle('Settings', { exact: true });
+    const flag = page.getByRole('checkbox', { name: /LuauNamedTypePacks/ });
+    const modified = page.getByRole('checkbox', { name: 'Modified only' });
+    const experimental = page.getByRole('checkbox', { name: 'Experimental only' });
+    const reset = page.getByRole('button', { name: 'Reset to defaults' });
+    const bytecode = page.locator('.bytecode-view');
+    const output = page.getByRole('button', { name: 'Collapse output panel' }).locator('../..');
+    const storageKey = 'luau-next-design-fflags';
+
+    async function edit(source) {
+      await editor.fill(source);
+    }
+
+    async function openFlags(search = 'LuauNamedTypePacks') {
+      await settings.click();
+      await page.getByRole('button', { name: 'FFlags', exact: true }).click();
+      await page.getByRole('searchbox', { name: 'Search flags' }).fill(search);
+    }
+
+    async function verifyFlag(enabled) {
+      await run.click();
+      await output.getByText(enabled ? 'flag enabled' : /Expected .*parsing function type/).first().waitFor()
+        .catch(async (error) => { throw new Error(await output.innerText(), { cause: error }); });
+      await check.click();
+      await output.getByText(enabled ? '✓ No type errors found' : /SyntaxError: .*parsing function type/).first().waitFor();
+      await bytecode.getByText(enabled ? /GETIMPORT/ : 'Compilation Error:').first().waitFor();
+    }
+
+    await edit([
+      'type Pack<T...> = (T...) -> ()',
+      'local callback: Pack<(name: string, count: number)> = function(name, count)',
+      '    print(name)',
+      '    assert(count == 1)',
+      'end',
+      'callback("flag enabled", 1)',
+    ].join('\n'));
+    await page.getByTitle('Toggle bytecode view').click();
+    await verifyFlag(false);
+
+    await openFlags('does-not-exist');
+    await page.getByText('No matching flags.').waitFor();
+    await page.getByRole('searchbox', { name: 'Search flags' }).fill('LuauNamedTypePacks');
+    await flag.waitFor();
+    assert.equal(await flag.isChecked(), false);
+    await experimental.check();
+    await flag.waitFor();
+    await modified.check();
+    await flag.waitFor({ state: 'hidden' });
+    await modified.uncheck();
+    await flag.check();
+    await modified.check();
+    await flag.waitFor();
+    assert.deepEqual(await page.evaluate((key) => JSON.parse(localStorage.getItem(key)), storageKey), {
+      LuauNamedTypePacks: true,
+    });
+    await page.keyboard.press('Escape');
+    await verifyFlag(true);
+
+    // Check legacy storage at startup, before opening the flag panel.
+    await page.reload();
+    await verifyFlag(true);
+    await openFlags();
+    assert.equal(await flag.isChecked(), true);
+    await reset.click();
+    assert.equal(await flag.isChecked(), false);
+    await page.keyboard.press('Escape');
+    await verifyFlag(false);
+    console.log('PASS: fork flag default, enable, saved override and reset agree in Run, Check and Bytecode');
+
+    await page.getByTitle('Toggle bytecode view').click();
+    await page.getByRole('button', { name: 'Add new file' }).click();
+    await page.getByPlaceholder('filename').fill('helper');
+    await page.getByPlaceholder('filename').press('Enter');
+    await edit('return { message = "editor module loaded" }');
+    await page.getByRole('button', { name: 'Switch to main.luau' }).click();
+    await edit('local helper = require("./helper")\nprint(helper.message)');
+    await run.click();
+    await output.getByText('editor module loaded', { exact: true }).waitFor();
+    await check.click();
+    await output.getByText('✓ No type errors found', { exact: true }).waitFor();
+
+    await page.getByRole('button', { name: 'Try example' }).click();
+    const input = page.getByRole('textbox', { name: 'Input', exact: true });
+    assert.equal(await input.inputValue(), 'Ada\nLondon');
+    await run.click();
+    await output.getByText('Ada lives in London.', { exact: true }).waitFor();
+    await check.click();
+    await output.getByText('✓ No type errors found', { exact: true }).waitFor();
+    await input.fill('Анна\nМосква');
+    await editor.press('Control+Enter');
+    await output.getByText('Анна lives in Москва.', { exact: true }).waitFor();
+
+    await edit([
+      'local fs = require("@std/fs")',
+      'local io = require("@lute/io")',
+      'local json = require("@std/json")',
+      'local strings = require("@std/stringext")',
+      'local tables = require("@std/tableext")',
+      'assert(not fs.exists("greeting.txt"))',
+      'assert(fs.exists("main.luau"))',
+      'local value = buffer.tostring(buffer.fromstring("a" .. string.char(0) .. "b"))',
+      'fs.writeStringToFile("./local.txt", value)',
+      'local append = fs.open("/local.txt", "a")',
+      'fs.write(append, "!")',
+      'fs.close(append)',
+      'assert(fs.readFileToString("local.txt") == value .. "!")',
+      'assert(not pcall(fs.open, "local.txt", "x"))',
+      'assert(not pcall(fs.read, append))',
+      'fs.remove("local.txt")',
+      'assert(not fs.exists("local.txt"))',
+      'assert(not pcall(fs.open, "../escape.txt", "r"))',
+      'assert(strings.hasPrefix(io.read(), "Анна"))',
+      'assert(io.read() == "Москва")',
+      'assert(io.read() == "")',
+      'assert(not pcall(io.read, "*a"))',
+      'local valueFromJson = json.deserialize(json.serialize({ item = tables.reverse({1, 2})[1] }))',
+      'assert(valueFromJson.item == 2)',
+      'io.write("stdout")',
+      'io.write(" works")',
+      'io.ewrite("stderr works")',
+    ].join('\n'));
+    await run.click();
+    await output.getByText('stdout works', { exact: true }).waitFor();
+    await output.getByText('stderr works', { exact: true }).waitFor();
+    await edit('local fs = require("@std/fs")\nfs.writeStringToFile(true, "data")');
+    await check.click();
+    await output.getByText(/TypeError: .*string.*boolean/).first().waitFor()
+      .catch(async (error) => { throw new Error(await output.innerText(), { cause: error }); });
+    await edit('require("@std/net")');
+    await run.click();
+    await output.getByText(/error requiring module "@std\/net"/).first().waitFor();
+    console.log('PASS: local require, stdin, ephemeral files, Lute type checking, stdout/stderr and unsupported-module errors');
+
+    // Changing flags cancels a busy execution and the next request can use the new workers.
+    await edit('while true do end');
+    await run.click();
+    await page.getByRole('button', { name: 'Stop execution', exact: true }).waitFor();
+    await openFlags();
+    await flag.check();
+    await output.getByText('Cancelled because FFlags changed').waitFor();
+    await page.keyboard.press('Escape');
+    await edit('print("run after cancellation")');
+    await run.click();
+    await output.getByText('run after cancellation', { exact: true }).waitFor();
+
+    assert.deepEqual(pageErrors, []);
+    assert.deepEqual(externalRequests.filter((request) => request.includes('clientsettingscdn')), []);
+    console.log('PASS: stale execution cancelled; static deployment under a nested URL works without remote flags');
+  } finally {
+    await browser.close();
+  }
+} finally {
+  await server.close();
+}

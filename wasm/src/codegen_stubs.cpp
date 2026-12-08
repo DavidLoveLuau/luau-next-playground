@@ -9,9 +9,9 @@
 
 // Fast flags used by CodeGen - provide default values
 LUAU_FASTFLAGVARIABLE(DebugCodegenOptSize)
-LUAU_FASTINTVARIABLE(CodegenHeuristicsInstructionLimit, 25000)
-LUAU_FASTINTVARIABLE(CodegenHeuristicsBlockLimit, 25000)
-LUAU_FASTINTVARIABLE(CodegenHeuristicsBlockInstructionLimit, 25000)
+LUAU_FASTINTVARIABLE(CodegenHeuristicsInstructionLimit, 1'048'576)
+LUAU_FASTINTVARIABLE(CodegenHeuristicsBlockLimit, 32'768)
+LUAU_FASTINTVARIABLE(CodegenHeuristicsBlockInstructionLimit, 65'536)
 LUAU_FASTFLAGVARIABLE(LuauCodegenRuntimeFeedback)
 
 namespace Luau

@@ -1,689 +1,317 @@
-/**
- * Luau WASM Module Loader and Runner
- * 
- * Uses two Web Workers:
- * - Analysis worker (long-lived): LSP, bytecode, type checking - always responsive
- * - Execution worker (on-demand): code execution - can be terminated for infinite loops
- */
-
-// NOTE: This module imports values from 'lib/stores/settings.ts' which creates a *cyclic dependency*.
-
-import { appendOutput, clearOutput, setRunning, setExecutionTime, getActiveFileContent, activeFile, getAllFiles } from '$lib/stores/playground';
-import { settings, type LuauMode, type SolverMode } from '$lib/stores/settings';
+// This module and settings.ts share the existing lint catalog promise.
 import { get } from 'svelte/store';
-import type { 
-  ExecuteResult, 
-  LuauDiagnostic,
-  LuauCompletion,
-  LuauLint
-} from './types';
+import {
+  activeFile, appendOutput, clearOutput, getActiveFileContent, getAllFiles, scriptInput, setExecutionTime, setRunning,
+} from '$lib/stores/playground';
+import { settings, type PlaygroundSettings } from '$lib/stores/settings';
+import { fflagCatalog, serializedFFlags } from '$lib/stores/fflags';
+import type { LuauDiagnostic, LuauCompletion, LuauLint } from './types';
 import type { WorkerRequest, WorkerResponse } from './luau.worker';
 import LuauWorker from './luau.worker?worker';
 
 declare const __wasmPromises: { luau: Promise<ArrayBuffer> } | undefined;
 
-// Error messages for termination
-const STOPPED_ERROR = 'Execution stopped';
-const CANCELLED_ERROR = 'Cancelled';
-const ROBLOX_PC_STUDIO_FLAGS_URL = 'https://clientsettingscdn.roblox.com/v1/settings/application?applicationName=PCStudioApp';
-const ROBLOX_FAST_FLAG_KINDS = ['FFlag', 'FInt', 'DFFlag', 'DFInt'] as const;
+const CANCELLED = 'Cancelled';
+const STOPPED = 'Execution stopped';
 
-// Convert LuauMode to numeric value for WASM
-const modeToNum = (mode: LuauMode): number =>
-  mode === 'strict' ? 1 : mode === 'nocheck' ? 2 : 0;
+let resolveLints: (value: LuauLint[]) => void;
+export const getAllLints = new Promise<LuauLint[]>((resolve) => { resolveLints = resolve; });
 
-let robloxStudioFlagPayloadPromise: Promise<string | null> | null = null;
-
-async function getRobloxStudioFlagPayload(): Promise<string | null> {
-  if (!robloxStudioFlagPayloadPromise) {
-    robloxStudioFlagPayloadPromise = fetch(ROBLOX_PC_STUDIO_FLAGS_URL)
-      .then((response) => response.json())
-      .then(({ applicationSettings }: { applicationSettings?: Record<string, string> }) => {
-        const lines: string[] = [];
-
-        for (const [name, value] of Object.entries(applicationSettings ?? {})) {
-          for (const kind of ROBLOX_FAST_FLAG_KINDS) {
-            if (name.startsWith(`${kind}Luau`)) {
-              lines.push(`${name.slice(kind.length)}=${value}`);
-              break;
-            }
-          }
-        }
-
-        return lines.length > 0 ? lines.join('\n') : null;
-      })
-      .catch((error) => {
-        console.warn('[Luau] Failed to sync Roblox Studio Luau flags:', error);
-        return null;
+let wasmModule: Promise<WebAssembly.Module> | undefined;
+let usePreload = true;
+function getCompiledWasmModule() {
+  wasmModule ??= (async () => {
+    const bytes = typeof __wasmPromises !== 'undefined' && usePreload
+      ? await __wasmPromises.luau
+      : await fetch(new URL('./wasm/luau.wasm', document.baseURI)).then((response) => {
+        if (!response.ok) throw new Error('Failed to load Luau WASM');
+        return response.arrayBuffer();
       });
-  }
-
-  return robloxStudioFlagPayloadPromise;
-}
-
-// Promise for getting all lints to use in GUI and settings
-let resolveGetAllLints: (value: LuauLint[]) => void;
-let rejectGetAllLints: (reason?: any) => void;
-
-export const getAllLints = new Promise<LuauLint[]>((resolve, reject) => {
-  resolveGetAllLints = resolve;
-  rejectGetAllLints = reject;
-});
-
-// Compiled WASM module - shared with workers to avoid recompilation
-// WebAssembly.Module is structured-clonable, so workers get the same compiled code
-let compiledWasmModule: WebAssembly.Module | null = null;
-let wasmModuleLoading: Promise<WebAssembly.Module> | null = null;
-
-/**
- * Get the compiled WASM module, using preloaded promise from index.html or fetching once.
- * WebAssembly.Module is structured-clonable and can be sent to workers without copying
- * the entire compiled code - workers can instantiate directly from the shared module.
- */
-async function getCompiledWasmModule(): Promise<WebAssembly.Module> {
-  if (!compiledWasmModule) {
-    if (!wasmModuleLoading) {
-      wasmModuleLoading = (async () => {
-        let buffer: ArrayBuffer;
-        if (typeof __wasmPromises !== 'undefined') {
-          buffer = await __wasmPromises.luau;
-        } else {
-          const baseUrl = new URL('./', document.baseURI).href.replace(/\/$/, '');
-          buffer = await fetch(`${baseUrl}/wasm/luau.wasm`).then(r => r.arrayBuffer());
-        }
-        // Compile once - the compiled module can be shared with workers
-        compiledWasmModule = await WebAssembly.compile(buffer);
-        return compiledWasmModule;
-      })();
-    }
-    await wasmModuleLoading;
-  }
-  return compiledWasmModule!;
-}
-
-// ============================================================================
-// Worker Manager - Encapsulates worker lifecycle and request handling
-// ============================================================================
-
-interface WorkerManager {
-  worker: Worker | null;
-  ready: boolean;
-  readyPromise: Promise<void> | null;
-  pendingRequests: Map<string, {
-    resolve: (value: WorkerResponse) => void;
-    reject: (error: Error) => void;
-  }>;
-  requestIdCounter: number;
-}
-
-function createWorkerManager(): WorkerManager {
-  return {
-    worker: null,
-    ready: false,
-    readyPromise: null,
-    pendingRequests: new Map(),
-    requestIdCounter: 0,
-  };
-}
-
-function setupWorkerHandlers(manager: WorkerManager, name: string): void {
-  if (!manager.worker) return;
-  
-  manager.worker.onmessage = (e: MessageEvent<WorkerResponse & { requestId: string }>) => {
-    const { requestId, ...response } = e.data;
-    
-    const pending = manager.pendingRequests.get(requestId);
-    if (pending) {
-      manager.pendingRequests.delete(requestId);
-      if (response.type === 'error') {
-        pending.reject(new Error(response.error));
-      } else {
-        pending.resolve(response);
-      }
-    }
-  };
-  
-  manager.worker.onerror = (e) => {
-    console.error(`[Luau ${name}] Worker error:`, e);
-    // Reset state so future requests trigger a new worker
-    terminateWorker(manager, 'Worker error');
-  };
-}
-
-function rejectAllPending(manager: WorkerManager, error: Error): void {
-  for (const { reject } of manager.pendingRequests.values()) {
-    reject(error);
-  }
-  manager.pendingRequests.clear();
-}
-
-async function initializeWorker(manager: WorkerManager, wasmModule: WebAssembly.Module): Promise<void> {
-  const requestId = `init_${manager.requestIdCounter++}`;
-  
-  return new Promise((resolve, reject) => {
-    const timer = setTimeout(() => {
-      manager.pendingRequests.delete(requestId);
-      reject(new Error('Worker initialization timeout'));
-    }, 10000);
-    
-    manager.pendingRequests.set(requestId, {
-      resolve: () => {
-        clearTimeout(timer);
-        resolve();
-      },
-      reject: (err) => {
-        clearTimeout(timer);
-        reject(err);
-      },
-    });
-    
-    manager.worker!.postMessage(
-      { type: 'init', wasmModule, requestId } satisfies WorkerRequest & { requestId: string }
-    );
+    return WebAssembly.compile(bytes);
+  })().catch((error) => {
+    usePreload = false;
+    wasmModule = undefined;
+    throw error;
   });
+  return wasmModule;
 }
 
-// Type mapping from request type to response type
-type ResponseForRequest<T extends WorkerRequest['type']> = Extract<WorkerResponse, { type: T }>;
+type Response<T extends WorkerRequest> = Extract<WorkerResponse, { type: T['type'] }>;
+type Pending = { resolve: (response: WorkerResponse) => void; reject: (error: Error) => void };
+type Session = {
+  worker: Worker;
+  ready: Promise<void>;
+  pending: Map<number, Pending>;
+  nextId: number;
+  error?: Error;
+};
 
-async function sendToWorker<K extends WorkerRequest['type']>(
-  manager: WorkerManager,
-  type: K,
-  params: Omit<Extract<WorkerRequest, { type: K }>, 'type'>
-): Promise<ResponseForRequest<K>> {
-  if (!manager.worker || !manager.ready) {
-    throw new Error('Worker not ready');
-  }
-  
-  const requestId = `req_${manager.requestIdCounter++}`;
-  const request = { type, ...params } as WorkerRequest;
-  
+const workers: { analysis?: Session; execution?: Session } = {};
+type WorkerKind = keyof typeof workers;
+
+function terminate(kind: WorkerKind, message: string, session = workers[kind]) {
+  if (!session || session !== workers[kind]) return;
+  delete workers[kind];
+  session.error = new Error(message);
+  session.worker.terminate();
+  for (const { reject } of session.pending.values()) reject(session.error);
+  session.pending.clear();
+}
+
+function post<T extends WorkerRequest>(session: Session, request: T): Promise<Response<T>> {
+  if (session.error) return Promise.reject(session.error);
+  const requestId = session.nextId++;
   return new Promise((resolve, reject) => {
-    manager.pendingRequests.set(requestId, { 
-      resolve: resolve as (value: WorkerResponse) => void, 
-      reject 
-    });
-    manager.worker!.postMessage({ ...request, requestId });
-  });
-}
-
-function terminateWorker(manager: WorkerManager, errorMessage: string = STOPPED_ERROR): void {
-  manager.readyPromise = null;
-  manager.ready = false;
-  
-  if (manager.worker) {
-    manager.worker.terminate();
-    manager.worker = null;
-  }
-  
-  rejectAllPending(manager, new Error(errorMessage));
-}
-
-// ============================================================================
-// Shared Worker Loading
-// ============================================================================
-
-async function loadWorker(
-  manager: WorkerManager,
-  name: string,
-  options?: { 
-    checkTerminated?: boolean;
-    postInit?: () => Promise<void>;
-    onError?: (reason: Error) => void;
-  }
-): Promise<void> {
-  if (manager.ready && manager.worker) {
-    return;
-  }
-
-  if (manager.readyPromise) {
-    return manager.readyPromise;
-  }
-
-  const { checkTerminated = false, postInit, onError } = options ?? {};
-
-  manager.readyPromise = (async () => {
+    session.pending.set(requestId, { resolve: resolve as Pending['resolve'], reject });
     try {
-      const modulePromise = getCompiledWasmModule();
-      manager.worker = new LuauWorker();
-      setupWorkerHandlers(manager, name);
-      
-      const wasmModule = await modulePromise;
-      
-      if (checkTerminated && !manager.worker) {
-        throw new Error(STOPPED_ERROR);
-      }
-      
-      await initializeWorker(manager, wasmModule);
-      
-      if (checkTerminated && !manager.worker) {
-        throw new Error(STOPPED_ERROR);
-      }
-      
-      manager.ready = true;
-      
-      await postInit?.();
+      session.worker.postMessage({ ...request, requestId });
     } catch (error) {
-      manager.readyPromise = null;
-      manager.ready = false;
+      session.pending.delete(requestId);
+      reject(error);
+    }
+  });
+}
 
-      const toThrow = (error instanceof Error && error.message === STOPPED_ERROR) ? error
-        : new Error(`Failed to load ${name.toLowerCase()} worker`, { cause: error });
+function startWorker(kind: WorkerKind): Session {
+  const worker = new LuauWorker();
+  const flags = get(serializedFFlags);
+  const { mode, solver, lints } = get(settings);
+  const session: Session = { worker, ready: Promise.resolve(), pending: new Map(), nextId: 0 };
+  workers[kind] = session;
 
-      onError?.(toThrow);
+  worker.onmessage = ({ data }: MessageEvent<WorkerResponse & { requestId: number }>) => {
+    const pending = session.pending.get(data.requestId);
+    if (!pending) return;
+    session.pending.delete(data.requestId);
+    if (data.type === 'error') pending.reject(new Error(data.error));
+    else pending.resolve(data);
+  };
+  worker.onerror = (error) => terminate(kind, error.message || 'Luau Worker failed', session);
+  worker.onmessageerror = () => terminate(kind, 'Luau Worker message could not be decoded', session);
 
-      throw toThrow;
+  session.ready = (async () => {
+    let timeout: ReturnType<typeof setTimeout> | undefined;
+    try {
+      const module = await getCompiledWasmModule();
+      if (session.error) throw session.error;
+      timeout = setTimeout(() => terminate(kind, 'Luau Worker initialization timed out', session), 10_000);
+      const response = await post(session, {
+        type: 'init',
+        config: { module, flags, lints, newSolver: solver === 'new', mode: mode === 'strict' ? 1 : mode === 'nocheck' ? 2 : 0 },
+      });
+      if (session.error) throw session.error;
+      if (!get(fflagCatalog)) fflagCatalog.set(response.flags);
+      resolveLints(response.lints);
+    } catch (error) {
+      terminate(kind, errorMessage(error), session);
+      throw error;
+    } finally {
+      clearTimeout(timeout);
     }
   })();
-
-  return manager.readyPromise;
+  return session;
 }
 
-// ============================================================================
-// Analysis Worker - Long-lived for LSP, bytecode, type checking
-// ============================================================================
+let subscriptionsReady = false;
+let currentAction: WorkerKind | undefined;
+let currentRunId = 0;
 
-const analysis = createWorkerManager();
-
-async function loadAnalysisWorker(): Promise<void> {
-  const robloxStudioFlagsPromise = getRobloxStudioFlagPayload();
-
-  return loadWorker(analysis, 'Analysis', {
-    postInit: async () => {
-      const robloxStudioFlags = await robloxStudioFlagsPromise;
-      if (robloxStudioFlags) {
-        await sendToWorker(analysis, 'setFFlags', { serializedFlags: robloxStudioFlags });
-      }
-
-      // Resolve lints promise
-      const getLintsResponse = await sendToWorker(analysis, 'getLints', {});
-      const allLints = getLintsResponse.result.lints;
-
-      resolveGetAllLints(allLints);
-
-      const currentSettings = get(settings);
-      const currentLints = currentSettings.lints === 'all' ? allLints.map(v => v.code) : currentSettings.lints;
-
-      await sendToWorker(analysis, 'setMode', { mode: modeToNum(currentSettings.mode) });
-      await sendToWorker(analysis, 'setSolver', { isNew: currentSettings.solver === 'new' });
-      await sendToWorker(analysis, 'setLints', { serializedLints: currentLints.join(',') });
-      initSettingsSync();
-    },
-    onError: (err: Error) => {
-      // Reject lints promise to display loading errors
-      rejectGetAllLints(`${err.message}: "${err.cause ?? 'Undefined cause'}"`);
-    }
-  });
-}
-
-async function sendAnalysisRequest<K extends WorkerRequest['type']>(
-  type: K,
-  params: Omit<Extract<WorkerRequest, { type: K }>, 'type'>
-): Promise<ResponseForRequest<K>> {
-  await loadAnalysisWorker();
-  return sendToWorker(analysis, type, params);
-}
-
-async function syncAnalysisSources(): Promise<void> {
-  const allFiles = getAllFiles();
-  await sendAnalysisRequest('registerSources', { sources: allFiles });
-}
-
-// ============================================================================
-// Execution Worker - On-demand for code execution (can be terminated)
-// ============================================================================
-
-const execution = createWorkerManager();
-
-async function loadExecutionWorker(): Promise<void> {
-  const robloxStudioFlagsPromise = getRobloxStudioFlagPayload();
-
-  return loadWorker(execution, 'Execution', {
-    checkTerminated: true,
-    postInit: async () => {
-      const robloxStudioFlags = await robloxStudioFlagsPromise;
-      if (robloxStudioFlags) {
-        await sendToWorker(execution, 'setFFlags', { serializedFlags: robloxStudioFlags });
-      }
-
-      const currentSettings = get(settings);
-      await sendToWorker(execution, 'setMode', { mode: modeToNum(currentSettings.mode) });
-    }
-  });
-}
-
-async function sendExecutionRequest<K extends WorkerRequest['type']>(
-  type: K,
-  params: Omit<Extract<WorkerRequest, { type: K }>, 'type'>
-): Promise<ResponseForRequest<K>> {
-  await loadExecutionWorker();
-  
-  if (!execution.worker) {
-    throw new Error(STOPPED_ERROR);
-  }
-  
-  return sendToWorker(execution, type, params);
-}
-
-// ============================================================================
-// Public API
-// ============================================================================
-
-/**
- * Load/initialize the Luau WASM workers.
- * Starts the analysis worker (long-lived).
- */
-export async function loadLuauWasm(): Promise<void> {
-  await loadAnalysisWorker();
-}
-
-/**
- * Stop any running execution by terminating the execution worker.
- * The analysis worker stays alive for LSP/bytecode operations.
- */
-export function stopExecution(): void {
-  if (!execution.worker && !execution.readyPromise) {
-    return; // Nothing to stop
-  }
-  
-  terminateWorker(execution);
+function cancelAction() {
+  ++currentRunId;
+  currentAction = undefined;
   setRunning(false);
-  appendOutput({ type: 'warn', text: STOPPED_ERROR });
 }
 
-/**
- * Execute Luau code using the execution worker.
- */
-export async function executeCode(code: string): Promise<{ result: ExecuteResult; elapsed: number }> {
-  try {
-    const response = await sendExecutionRequest('execute', { code });
-    return { result: response.result, elapsed: response.elapsed };
-  } catch (error) {
-    // Silently handle stopped/cancelled - no error to report
-    if (error instanceof Error && (error.message === STOPPED_ERROR || error.message === CANCELLED_ERROR)) {
-      return { result: { success: false, output: '', error: undefined }, elapsed: 0 };
+function syncConfiguration() {
+  if (subscriptionsReady) return;
+  subscriptionsReady = true;
+
+  let currentFlags = get(serializedFFlags);
+  serializedFFlags.subscribe((flags) => {
+    if (flags === currentFlags) return;
+    currentFlags = flags;
+    terminate('analysis', CANCELLED);
+    terminate('execution', CANCELLED);
+    if (currentAction) {
+      cancelAction();
+      appendOutput({ type: 'warn', text: 'Cancelled because FFlags changed' });
     }
-    
-    const errorMsg = error instanceof Error ? error.message : String(error);
-    return {
-      result: { success: false, output: '', error: errorMsg },
-      elapsed: 0,
-    };
-  }
+  });
+
+  const analysisSettings = ({ mode, solver, lints }: PlaygroundSettings) => JSON.stringify([mode, solver, lints]);
+  let currentSettings = analysisSettings(get(settings));
+  settings.subscribe((next) => {
+    const config = analysisSettings(next);
+    if (config === currentSettings) return;
+    currentSettings = config;
+    terminate('analysis', CANCELLED);
+    if (currentAction === 'analysis') cancelAction();
+  });
 }
 
-/**
- * Get diagnostics for code using the analysis worker.
- */
+function getWorker(kind: WorkerKind) {
+  syncConfiguration();
+  return workers[kind] ?? startWorker(kind);
+}
+
+async function request<T extends WorkerRequest>(kind: WorkerKind, message: T): Promise<Response<T>> {
+  const session = getWorker(kind);
+  await session.ready;
+  const response = await post(session, message);
+  if (session.error) throw session.error;
+  return response;
+}
+
+function errorMessage(error: unknown) {
+  return error instanceof Error ? error.message : String(error);
+}
+
+export async function loadLuauWasm() {
+  await getWorker('analysis').ready;
+}
+
+export function stopExecution() {
+  if (!currentAction) return;
+  terminate(currentAction, STOPPED);
+  cancelAction();
+  appendOutput({ type: 'warn', text: STOPPED });
+}
+
+async function readDiagnostics(code: string) {
+  const response = await request('analysis', { type: 'getDiagnostics', code, sources: getAllFiles() });
+  const diagnostics = response.result.diagnostics.filter((diag) => !diag.moduleName || diag.moduleName === 'main');
+  return { diagnostics, elapsed: response.elapsed };
+}
+
+function reportAnalysisError(error: unknown) {
+  if (errorMessage(error) !== CANCELLED && errorMessage(error) !== STOPPED) console.error('[Luau]', error);
+}
+
 export async function getDiagnostics(code: string): Promise<{ diagnostics: LuauDiagnostic[]; elapsed: number }> {
   try {
-    await syncAnalysisSources();
-    
-    const response = await sendAnalysisRequest('getDiagnostics', { code });
-    const diagnostics = response.result.diagnostics.filter((diag) => !diag.moduleName || diag.moduleName === 'main');
-    return { diagnostics, elapsed: response.elapsed };
+    return await readDiagnostics(code);
   } catch (error) {
-    console.error('[Luau] Diagnostics error:', error);
+    reportAnalysisError(error);
     return { diagnostics: [], elapsed: 0 };
   }
 }
 
-/**
- * Get autocomplete suggestions using the analysis worker.
- */
 export async function getAutocomplete(code: string, line: number, col: number): Promise<LuauCompletion[]> {
   try {
-    await syncAnalysisSources();
-    const response = await sendAnalysisRequest('autocomplete', { code, line, col });
-    return response.result.items;
+    const { result } = await request('analysis', { type: 'autocomplete', code, line, col, sources: getAllFiles() });
+    return result.items;
   } catch (error) {
-    console.error('[Luau] Autocomplete error:', error);
+    reportAnalysisError(error);
     return [];
   }
 }
 
-/**
- * Get hover information using the analysis worker.
- */
 export async function getHover(code: string, line: number, col: number): Promise<string | null> {
   try {
-    await syncAnalysisSources();
-    const response = await sendAnalysisRequest('hover', { code, line, col });
-    return response.result.content;
+    const { result } = await request('analysis', { type: 'hover', code, line, col, sources: getAllFiles() });
+    return result.content;
   } catch (error) {
-    console.error('[Luau] Hover error:', error);
+    reportAnalysisError(error);
     return null;
   }
 }
 
-/**
- * Get list of available modules for autocomplete.
- */
 export async function getAvailableModules(): Promise<string[]> {
   try {
-    await syncAnalysisSources();
-    const response = await sendAnalysisRequest('getModules', {});
-    return response.result.modules;
+    const { result } = await request('analysis', { type: 'getModules', sources: getAllFiles() });
+    return result.modules;
   } catch (error) {
-    console.error('[Luau] Failed to get modules:', error);
+    reportAnalysisError(error);
     return [];
   }
 }
 
-/**
- * Set the type checking mode on the analysis worker.
- */
-export async function setLuauMode(mode: LuauMode): Promise<void> {
-  try {
-    await sendAnalysisRequest('setMode', { mode: modeToNum(mode) });
-    // Also update execution worker if it's running
-    if (execution.ready) {
-      await sendToWorker(execution, 'setMode', { mode: modeToNum(mode) });
-    }
-  } catch (error) {
-    console.error('[Luau] Failed to set mode:', error);
-  }
-}
-
-/**
- * Set the solver mode on the analysis worker.
- */
-export async function setLuauSolver(solver: SolverMode): Promise<void> {
-  try {
-    await sendAnalysisRequest('setSolver', { isNew: solver === 'new' });
-    // Also update execution worker if it's running
-    if (execution.ready) {
-      await sendToWorker(execution, 'setSolver', { isNew: solver === 'new' });
-    }
-  } catch (error) {
-    console.error('[Luau] Failed to set solver:', error);
-  }
-}
-
-/**
- * Set enabled lints on the analysis worker.
- */
-export async function setLints(lints: string): Promise<void> {
-  try {
-    await sendAnalysisRequest('setLints', { serializedLints: lints });
-  } catch(error) {
-    console.error('[Luau] Failed to set enabled lints:', error);
-  }
-}
-
-// Subscribe to settings changes and sync to WASM
-let settingsUnsubscribe: (() => void) | null = null;
-
-export function initSettingsSync(): void {
-  if (settingsUnsubscribe) return;
-  
-  settingsUnsubscribe = settings.subscribe(async (newSettings) => {
-    if (analysis.ready) {
-      const currentLints = newSettings.lints === 'all' ? (await getAllLints).map(v => v.code) : newSettings.lints;
-
-      await setLuauMode(newSettings.mode);
-      await setLuauSolver(newSettings.solver);
-      await setLints(currentLints.join(','));
-    }
-  });
-}
-
-// Run ID to track and cancel specific runs
-let currentRunId = 0;
-
-/**
- * Run the active file and display output.
- */
-export async function runCode(): Promise<void> {
-  const myRunId = ++currentRunId;
-  
-  // Set running state before termination to avoid brief isRunning=false gap
-  setRunning(true);
+function startAction(kind: WorkerKind) {
+  if (currentAction === 'analysis') terminate('analysis', CANCELLED);
+  terminate('execution', CANCELLED);
+  currentAction = kind;
   clearOutput();
   setExecutionTime(null);
-  
-  // Stop any existing execution silently (not user-initiated)
-  if (execution.worker) {
-    terminateWorker(execution, CANCELLED_ERROR);
-  }
+  setRunning(true);
+  return ++currentRunId;
+}
+
+function finishAction(id: number) {
+  if (currentRunId !== id) return;
+  if (currentAction === 'execution') terminate('execution', 'Execution complete');
+  currentAction = undefined;
+  setRunning(false);
+}
+
+export async function runCode() {
+  const id = startAction('execution');
+  const fileName = get(activeFile);
+  appendOutput({ type: 'log', text: 'Running ' + fileName + '...' });
 
   try {
-    const code = getActiveFileContent();
-    const fileName = get(activeFile);
-    
-    appendOutput({ type: 'log', text: `Running ${fileName}...` });
-    
-    // Register all files as modules for require support
-    const allFiles = getAllFiles();
-    await sendExecutionRequest('registerModules', { modules: allFiles });
-    
-    if (currentRunId !== myRunId) return;
-    
-    const { result, elapsed } = await executeCode(code);
-    
-    if (currentRunId !== myRunId) return;
-    
+    const { result, elapsed } = await request('execution', {
+      type: 'execute', fileName, code: getActiveFileContent(), input: get(scriptInput), sources: getAllFiles(),
+    });
+    if (currentRunId !== id) return;
     setExecutionTime(elapsed);
-    
-    if (result.prints && result.prints.length > 0) {
-      result.prints.forEach((values) => {
-        appendOutput({ type: 'log', text: '', values });
-      });
-    } else if (result.output) {
-      result.output.split('\n').forEach((line) => {
-        appendOutput({ type: 'log', text: line });
-      });
-    }
-    
+    for (const line of result.prints ?? []) appendOutput(line);
     if (!result.success && result.error) {
-      result.error.split('\n').forEach((line) => {
-        appendOutput({ type: 'error', text: line });
-      });
+      for (const text of result.error.split('\n')) appendOutput({ type: 'error', text });
     }
   } catch (error) {
-    if (currentRunId === myRunId && error instanceof Error && 
-        error.message !== STOPPED_ERROR && error.message !== CANCELLED_ERROR) {
-      appendOutput({
-        type: 'error',
-        text: `Error: ${error.message}`,
-      });
-    }
+    if (currentRunId === id) appendOutput({ type: 'error', text: errorMessage(error) });
   } finally {
-    if (currentRunId === myRunId) {
-      setRunning(false);
-      // Terminate execution worker to free memory when not running
-      // Worker startup is fast enough (~20-50ms) to recreate on demand
-      if (execution.worker) {
-        terminateWorker(execution, 'Execution complete');
-      }
-    }
+    finishAction(id);
   }
 }
 
-/**
- * Run type checking on the active file and display diagnostics.
- * Uses the analysis worker so it works even during execution.
- */
-export async function checkCode(): Promise<void> {
-  const myRunId = ++currentRunId;
-  
-  setRunning(true);
-  clearOutput();
-  setExecutionTime(null);
+export async function checkCode() {
+  const id = startAction('analysis');
+  const fileName = get(activeFile);
+  appendOutput({ type: 'log', text: 'Type checking ' + fileName + '...' });
 
   try {
-    const code = getActiveFileContent();
-    const fileName = get(activeFile);
-    
-    appendOutput({ type: 'log', text: `Type checking ${fileName}...` });
-    
-    const { diagnostics, elapsed } = await getDiagnostics(code);
-    
-    if (currentRunId !== myRunId) return;
-    
+    const { diagnostics, elapsed } = await readDiagnostics(getActiveFileContent());
+    if (currentRunId !== id) return;
     setExecutionTime(elapsed);
-    
+
     if (diagnostics.length === 0) {
       appendOutput({ type: 'log', text: '✓ No type errors found' });
-    } else {
-      const errorCount = diagnostics.filter(d => d.severity === 'error').length;
-      const warningCount = diagnostics.filter(d => d.severity === 'warning').length;
-      
-      const summary = [];
-      if (errorCount > 0) summary.push(`${errorCount} error${errorCount !== 1 ? 's' : ''}`);
-      if (warningCount > 0) summary.push(`${warningCount} warning${warningCount !== 1 ? 's' : ''}`);
-      
-      appendOutput({ type: 'log', text: `Found ${summary.join(', ')}:` });
-      appendOutput({ type: 'log', text: '' });
-      
-      for (const diag of diagnostics) {
-        const location = `${fileName}(${diag.startLine + 1}, ${diag.startCol + 1})`;
-        const type = diag.severity === 'error' ? 'error' : diag.severity === 'warning' ? 'warn' : 'log';
-        appendOutput({ type, text: `${location}: ${diag.type}: ${diag.message}` });
-      }
+      return;
+    }
+
+    const errors = diagnostics.filter((diag) => diag.severity === 'error').length;
+    const warnings = diagnostics.filter((diag) => diag.severity === 'warning').length;
+    const summary = [];
+    if (errors) summary.push(errors + (errors === 1 ? ' error' : ' errors'));
+    if (warnings) summary.push(warnings + (warnings === 1 ? ' warning' : ' warnings'));
+    appendOutput({ type: 'log', text: 'Found ' + summary.join(', ') + ':' });
+
+    for (const diag of diagnostics) {
+      const location = fileName + '(' + (diag.startLine + 1) + ', ' + (diag.startCol + 1) + ')';
+      const type = diag.severity === 'error' ? 'error' : diag.severity === 'warning' ? 'warn' : 'log';
+      appendOutput({ type, text: location + ': ' + diag.type + ': ' + diag.message });
     }
   } catch (error) {
-    if (currentRunId === myRunId && error instanceof Error && 
-        error.message !== STOPPED_ERROR && error.message !== CANCELLED_ERROR) {
-      appendOutput({
-        type: 'error',
-        text: `Error: ${error.message}`,
-      });
-    }
+    if (currentRunId === id) appendOutput({ type: 'error', text: errorMessage(error) });
   } finally {
-    if (currentRunId === myRunId) {
-      setRunning(false);
-    }
+    finishAction(id);
   }
 }
 
-/**
- * Get bytecode dump for code using the analysis worker.
- */
 export async function getBytecode(
   code: string,
-  optimizationLevel: number = 2,
-  debugLevel: number = 2,
-  outputFormat: number = 0,
-  showRemarks: boolean = false
-): Promise<{ success: boolean; bytecode: string; error?: string }> {
+  optimizationLevel = 2,
+  debugLevel = 2,
+  outputFormat = 0,
+  showRemarks = false,
+) {
   try {
-    const response = await sendAnalysisRequest('getBytecode', { 
-      code, 
-      optimizationLevel, 
-      debugLevel, 
-      outputFormat, 
-      showRemarks 
-    });
-    return response.result;
+    const { result } = await request('analysis', { type: 'getBytecode', code, optimizationLevel, debugLevel, outputFormat, showRemarks });
+    return result;
   } catch (error) {
-    return {
-      success: false,
-      bytecode: '',
-      error: error instanceof Error ? error.message : String(error),
-    };
+    return { success: false, bytecode: '', error: errorMessage(error) };
   }
 }
 
-// Export types
-export type { LuauDiagnostic, LuauCompletion, ExecuteResult };
+export type { LuauDiagnostic, LuauCompletion, ExecuteResult } from './types';

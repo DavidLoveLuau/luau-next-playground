@@ -38,8 +38,12 @@
       })();
       // Start WASM fetch immediately (before module scripts load)
       window.__wasmPromises = {
-        luau: fetch('/wasm/luau.wasm').then(function(r) { return r.arrayBuffer(); })
+        luau: fetch('./wasm/luau.wasm').then(function(response) {
+          if (!response.ok) throw new Error('Failed to load Luau WASM');
+          return response.arrayBuffer();
+        })
       };
+      window.__wasmPromises.luau.catch(function() {});
     </script>
     <!--app-head-->
   </head>

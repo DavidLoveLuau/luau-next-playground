@@ -1,0 +1,634 @@
+{
+  "DebugCodegenChaosA64": {
+    "source": "CodeGen/src/IrRegAllocA64.cpp",
+    "line": 189,
+    "usage": "if (FFlag::DebugCodegenChaosA64) reg = countrz(set.free); // allocate from low end; this causes extra conflicts for calls"
+  },
+  "DebugCodegenLimitRegs": {
+    "source": "CodeGen/src/IrRegAllocA64.cpp",
+    "line": 142,
+    "usage": "if (FFlag::DebugCodegenLimitRegs) auto setRegisterLimit = [](Set& set, int limit)"
+  },
+  "DebugCodegenOptSize": {
+    "source": "CodeGen/src/CodeGen.cpp"
+  },
+  "DebugCodegenSkipNumbering": {
+    "source": "CodeGen/src/CodeGen.cpp"
+  },
+  "DebugLogFragmentsFromAutocomplete": {
+    "source": "Analysis/src/FragmentAutocomplete.cpp",
+    "line": 595,
+    "usage": "if (FFlag::DebugLogFragmentsFromAutocomplete) logLuau(\"Fragment Selected\", dbg);"
+  },
+  "DebugLuauAbortingChecks": {
+    "source": "CodeGen/src/OptimizeConstProp.cpp",
+    "line": 2289,
+    "usage": "if (FFlag::DebugLuauAbortingChecks) replace(function, OP_C(inst), build.undef());"
+  },
+  "DebugLuauAlwaysShowConstraintSolvingIncomplete": {
+    "source": "Analysis/src/Frontend.cpp",
+    "line": 2467,
+    "usage": "!FFlag::DebugLuauAlwaysShowConstraintSolvingIncomplete) module->errors.clear();"
+  },
+  "DebugLuauAnalyzeDumpsCFG": {
+    "source": "CLI/src/Flags.cpp"
+  },
+  "DebugLuauAssertOnForcedConstraint": {
+    "source": "Analysis/src/ConstraintSolver.cpp",
+    "line": 572,
+    "usage": "if (FFlag::DebugLuauAssertOnForcedConstraint) LUAU_ASSERT(!force);"
+  },
+  "DebugLuauBufferVectorFastcalls": {
+    "source": "Compiler/src/Builtins.cpp",
+    "line": 263,
+    "usage": "if (FFlag::DebugLuauBufferVectorFastcalls) if (builtin.method == \"readvectorf32x2\")"
+  },
+  "DebugLuauBufferVectorLibrary": {
+    "source": "VM/src/lbuflib.cpp",
+    "line": 445,
+    "usage": "if (FFlag::DebugLuauBufferVectorLibrary) luaL_register(L, NULL, buffervectorlib);"
+  },
+  "DebugLuauBytecodeSlotAllocStats": {
+    "source": "Inliner/src/JitInliner.cpp",
+    "line": 492,
+    "usage": "if (FFlag::DebugLuauBytecodeSlotAllocStats) fprintf("
+  },
+  "DebugLuauCFG": {
+    "source": "Analysis/src/ConstraintGenerator.cpp",
+    "line": 345,
+    "usage": "if (FFlag::DebugLuauCFG) typestate->finalizeDomains();"
+  },
+  "DebugLuauCheckNormalizeInvariant": {
+    "source": "Analysis/src/Normalize.cpp",
+    "line": 839,
+    "usage": "if (!FFlag::DebugLuauCheckNormalizeInvariant) return;"
+  },
+  "DebugLuauDumpCFGJson": {
+    "source": "Analysis/src/DumpCFG.cpp"
+  },
+  "DebugLuauForbidInternalTypes": {
+    "source": "Analysis/src/Frontend.cpp",
+    "line": 2483,
+    "usage": "if (FFlag::DebugLuauForbidInternalTypes) InternalTypeFinder finder;"
+  },
+  "DebugLuauForceNonStrictMode": {
+    "source": "Analysis/src/Frontend.cpp",
+    "line": 1496,
+    "usage": "else if (FFlag::DebugLuauForceNonStrictMode) mode = Mode::Nonstrict;"
+  },
+  "DebugLuauForceOldSolver": {
+    "source": "Analysis/src/Frontend.cpp",
+    "line": 1296,
+    "usage": "if (getLuauSolverMode() == SolverMode::New && !FFlag::DebugLuauForceOldSolver) // Create shared arena on first encounter of this SCC"
+  },
+  "DebugLuauForceStrictMode": {
+    "source": "Analysis/src/Frontend.cpp",
+    "line": 1494,
+    "usage": "if (FFlag::DebugLuauForceStrictMode) mode = Mode::Strict;"
+  },
+  "DebugLuauFreezeArena": {
+    "source": "Analysis/src/TypeArena.cpp",
+    "line": 140,
+    "usage": "if (!FFlag::DebugLuauFreezeArena) return;"
+  },
+  "DebugLuauFreezeDuringUnification": {
+    "source": "Analysis/src/TypeInfer.cpp",
+    "line": 937,
+    "usage": "if (FFlag::DebugLuauFreezeDuringUnification) freeze(*currentModule->internalTypes);"
+  },
+  "DebugLuauLogBindings": {
+    "source": "Analysis/src/ConstraintSolver.cpp",
+    "line": 671,
+    "usage": "if (FFlag::DebugLuauLogSolver || FFlag::DebugLuauLogBindings) dumpBindings(rootScope, opts);"
+  },
+  "DebugLuauLogCFG": {
+    "source": "Analysis/src/DumpCFG.cpp"
+  },
+  "DebugLuauLogSolver": {
+    "source": "Analysis/src/ConstraintSolver.cpp",
+    "line": 509,
+    "usage": "if (FFlag::DebugLuauLogSolver) if (FFlag::LuauCyclicRequireTypeInference)"
+  },
+  "DebugLuauLogSolverToJson": {
+    "source": "Analysis/src/Frontend.cpp",
+    "line": 549,
+    "usage": "if (FFlag::DebugLuauLogSolverToJson) // TODO CLI-215634: Consider how to best represent cycles in the timetravel debugger. For now, we just log the first module in the cycle,"
+  },
+  "DebugLuauLogSolverToJsonFile": {
+    "source": "Analysis/src/Frontend.cpp",
+    "line": 2395,
+    "usage": "if (FFlag::DebugLuauLogSolverToJsonFile && writeJsonLog) writeJsonLog(sourceModule.name, std::move(output));"
+  },
+  "DebugLuauLogTypeFamilies": {
+    "source": "Analysis/src/TypeFunction.cpp",
+    "line": 371,
+    "usage": "if (FFlag::DebugLuauLogTypeFamilies) printf(\"%s => %s\\n\", toString(subject, {true}).c_str(), toString(replacement, {true}).c_str());"
+  },
+  "DebugLuauMagicTypes": {
+    "source": "Analysis/src/TypeInfer.cpp",
+    "line": 5699,
+    "usage": "else if (FFlag::DebugLuauMagicTypes && lit->name == \"_luau_ice\") ice(\"_luau_ice encountered\", lit->location);"
+  },
+  "DebugLuauMagicVariableNames": {
+    "source": "Analysis/src/AutocompleteCore.cpp",
+    "line": 1645,
+    "usage": "if (FFlag::DebugLuauMagicVariableNames) InternalErrorReporter ice;"
+  },
+  "DebugLuauNoInline": {
+    "source": "Ast/src/Parser.cpp",
+    "line": 109,
+    "usage": "{{\"debugnoinline\", AstAttr::Type::DebugNoinline, {}}, FFlag::DebugLuauNoInline}, };"
+  },
+  "DebugLuauReportReturnTypeVariadicWithTypeSuffix": {
+    "source": "Ast/src/Parser.cpp",
+    "line": 2931,
+    "usage": "if (DFFlag::DebugLuauReportReturnTypeVariadicWithTypeSuffix && varargAnnotation != nullptr && (returnType->is<AstTypeUnion>() || returnType->is<AstTypeIntersection>()))"
+  },
+  "DebugLuauSubtypingCheckPathValidity": {
+    "source": "Analysis/src/Subtyping.cpp",
+    "line": 159,
+    "usage": "if (!FFlag::DebugLuauSubtypingCheckPathValidity) return;"
+  },
+  "DebugLuauTimeTracing": {
+    "source": "Common/src/TimeTrace.cpp"
+  },
+  "DebugLuauToStringNoLexicalSort": {
+    "source": "Analysis/src/ToString.cpp",
+    "line": 999,
+    "usage": "if (!lengthLimitHit && !FFlag::DebugLuauToStringNoLexicalSort) std::sort("
+  },
+  "DebugLuauUserDefinedClasses": {
+    "source": "Ast/src/Parser.cpp",
+    "line": 501,
+    "usage": "if (FFlag::DebugLuauUserDefinedClasses && ident == \"class\") return parseClassStat(start, AstStatClass::DeclModifier::None, /* open */ false);"
+  },
+  "DebugLuauUserDefinedClassesRuntime": {
+    "source": "VM/src/lvmexecute.cpp",
+    "line": 662,
+    "usage": "else if (LUAU_UNLIKELY(FFlag::DebugLuauUserDefinedClassesRuntime && ttisobject(rb))) // fast-path: the \"hash line\" is an offset that points"
+  },
+  "FixMathNoisePrecision": {
+    "source": "VM/src/lmathlib.cpp",
+    "line": 380,
+    "usage": "if (FFlag::FixMathNoisePrecision) // NOTES: input numbers from Luau are double with higher precision and range than float used by perlin()."
+  },
+  "LuauAddRecursionCounterToNonStrictTypeChecker": {
+    "source": "Analysis/src/NonStrictTypeChecker.cpp",
+    "line": 298,
+    "usage": "if (FFlag::LuauAddRecursionCounterToNonStrictTypeChecker) _rc.emplace(&nonStrictRecursionCount);"
+  },
+  "LuauAllowGlobalDeclarationToBeCalledClass": {
+    "source": "Ast/src/Parser.cpp"
+  },
+  "LuauAutocompleteIfSlurpsCond": {
+    "source": "Analysis/src/FragmentAutocomplete.cpp",
+    "line": 210,
+    "usage": "if (FFlag::LuauAutocompleteIfSlurpsCond && ifS->thenLocation) Position fragmentBegin = ifS->location.begin;"
+  },
+  "LuauBanGlobalsInTypeFunctions": {
+    "source": "Analysis/src/ConstraintGenerator.cpp",
+    "line": 1985,
+    "usage": "if (FFlag::LuauBanGlobalsInTypeFunctions) // If we're inside a type function, then we might not have a"
+  },
+  "LuauBetterInferredGenericNames": {
+    "source": "Analysis/src/ToString.cpp",
+    "line": 217,
+    "usage": "const bool isForGeneric = FFlag::LuauBetterInferredGenericNames ? nullptr != get<GenericType>(follow(ty)) : false; for (int count = 0; count < 256; ++count)"
+  },
+  "LuauBufferCage": {
+    "source": "VM/src/lstate.cpp"
+  },
+  "LuauBufferSweep": {
+    "source": "VM/src/lmem.cpp",
+    "line": 263,
+    "usage": "if (FFlag::LuauBufferSweep && type == LUA_TBUFFER) LUAU_ASSERT(unsigned(type - TAGGED_PAGESET_BASE) < TAGGED_PAGESET_SIZE);"
+  },
+  "LuauBytecodeFold": {
+    "source": "Inliner/src/JitInliner.cpp",
+    "line": 483,
+    "usage": "if (FFlag::LuauBytecodeFold && hasFoldableConstants(callerGraph->first)) impl.emplace(L, callerGraph->first);"
+  },
+  "LuauBytecodeLoadbSkip": {
+    "source": "Bytecode/src/BytecodeGraph.cpp"
+  },
+  "LuauBytecodeSlotAlloc": {
+    "source": "Inliner/src/JitInliner.cpp",
+    "line": 489,
+    "usage": "if (FFlag::LuauBytecodeSlotAlloc) SlotAllocationResult allocation = allocateBytecodeSlots(callerGraph->first);"
+  },
+  "LuauCageSplitData": {
+    "source": "VM/src/lmem.cpp",
+    "line": 303,
+    "usage": "if (FFlag::LuauCageSplitData) if (path == AllocationPath::CagedRealloc)"
+  },
+  "LuauCheckFunctionStatementTypes": {
+    "source": "Analysis/src/TypeChecker2.cpp",
+    "line": 1305,
+    "usage": "if (FFlag::LuauCheckFunctionStatementTypes) // Consider a block of code like:"
+  },
+  "LuauCodegenA64ReloadLargeConstOffset": {
+    "source": "CodeGen/src/IrRegAllocA64.cpp",
+    "line": 573,
+    "usage": "CODEGEN_ASSERT(FFlag::LuauCodegenA64ReloadLargeConstOffset || addr.base != xzr); RegisterA64 addrTemp = noreg;"
+  },
+  "LuauCodegenCmpAnySideEffecting": {
+    "source": "CodeGen/src/IrUtils.cpp",
+    "line": 471,
+    "usage": "if (inst.useCount == 0 && (!FFlag::LuauCodegenCmpAnySideEffecting || !hasSideEffects(inst.cmd))) kill(function, inst);"
+  },
+  "LuauCodegenExitSyncExpectedTag": {
+    "source": "CodeGen/src/OptimizeDeadStore.cpp",
+    "line": 395,
+    "usage": "if (FFlag::LuauCodegenExitSyncExpectedTag && regInfo.tagInstIdx == kInvalidInstIdx) storeInfo.expectedTag = regInfo.knownTag;"
+  },
+  "LuauCodegenFastcallAnalysisLimit": {
+    "source": "CodeGen/src/BytecodeAnalysis.cpp",
+    "line": 1178,
+    "usage": "if (FFlag::LuauCodegenFastcallAnalysisLimit) int nparams = LUAU_INSN_B(call) - 1;"
+  },
+  "LuauCodeGenFastpcall": {
+    "source": "CodeGen/src/IrBuilder.cpp",
+    "line": 692,
+    "usage": "if (!FFlag::LuauCodeGenFastpcall) IrOp next = blockAtInst(i + getOpLength(op));"
+  },
+  "LuauCodegenForwardSplitStore": {
+    "source": "CodeGen/src/OptimizeConstProp.cpp",
+    "line": 2105,
+    "usage": "if (FFlag::LuauCodegenForwardSplitStore) state.forwardVmRegSplitStoreToLoad(inst);"
+  },
+  "LuauCodegenIntelMacUnwind": {
+    "source": "CodeGen/src/CodeBlockUnwind.cpp",
+    "line": 90,
+    "usage": "if (FFlag::LuauCodegenIntelMacUnwind) // When using glibc++ unwinder, we need to call __register_frame/__deregister_frame on the entire .eh_frame data"
+  },
+  "LuauCodegenMarkUsed": {
+    "source": "CodeGen/src/OptimizeConstProp.cpp",
+    "line": 1858,
+    "usage": "if (FFlag::LuauCodegenMarkUsed) state.killStore(block, inst);"
+  },
+  "LuauCodegenMetatableCache": {
+    "source": "CodeGen/src/IrLoweringX64.cpp",
+    "line": 1874,
+    "usage": "if (!FFlag::LuauCodegenMetatableCache) build.mov(tmp2.reg, qword[rState + offsetof(lua_State, global)]);"
+  },
+  "LuauCodegenMultiLaneDot": {
+    "source": "CodeGen/src/IrTranslateBuiltins.cpp",
+    "line": 1117,
+    "usage": "IrOp sum = FFlag::LuauCodegenMultiLaneDot ? build.inst(IrCmd::DOT_VEC, a, a, build.constInt(3)) : build.inst(IrCmd::DOT_VEC, a, a); IrOp mag = build.inst(IrCmd::SQRT_FLOAT, sum);"
+  },
+  "LuauCodegenNopPadding": {
+    "source": "CodeGen/src/CodeGen.cpp"
+  },
+  "LuauCodegenRuntimeFeedback": {
+    "source": "CodeGen/src/CodeGenContext.cpp",
+    "line": 131,
+    "usage": "if (FFlag::LuauCodegenRuntimeFeedback) ++protoIt;"
+  },
+  "LuauCodegenSinkConstantLoads": {
+    "source": "CodeGen/src/OptimizeDeadStore.cpp",
+    "line": 35,
+    "usage": "if (FFlag::LuauCodegenSinkConstantLoads && OP_A(inst).kind == IrOpKind::VmConst) return false;"
+  },
+  "LuauCodegenUserdataDirect": {
+    "source": "CodeGen/src/IrTranslation.cpp",
+    "line": 2406,
+    "usage": "if (FFlag::LuauCodegenUserdataDirect) emitNamecallFallbackFull(build, isUdata, callpc, nextpc, pcpos, callra, ra, rb, aux, nparams, nresults, fallback);"
+  },
+  "LuauCodegenX64ConflictCheck": {
+    "source": "CodeGen/src/OptimizeFinalX64.cpp",
+    "line": 127,
+    "usage": "if (FFlag::LuauCodegenX64ConflictCheck) replaceIfNoConflicts(function, tag, block, index, OP_A(inst), OP_A(tag));"
+  },
+  "LuauCompileCapturedCallTarget": {
+    "source": "Compiler/src/Compiler.cpp",
+    "line": 1151,
+    "usage": "if (FFlag::LuauCompileCapturedCallTarget) // If some target register is captured, inlined code might write to it before its last use"
+  },
+  "LuauCompileLoopUnrollNegativeZero": {
+    "source": "Compiler/src/Compiler.cpp",
+    "line": 4569,
+    "usage": "if (FFlag::LuauCompileLoopUnrollNegativeZero) locstants[var].valueNumber = iv == 0 ? from : from + iv * step; // first iteration preserves the 'from' number exactly"
+  },
+  "LuauCompileRequireNoInline": {
+    "source": "Compiler/src/Compiler.cpp",
+    "line": 643,
+    "usage": "if (FFlag::LuauCompileRequireNoInline && hasRequire) isInlinable = false;"
+  },
+  "LuauCompileTableBuiltinsCreateClear": {
+    "source": "Compiler/src/Builtins.cpp",
+    "line": 229,
+    "usage": "if (FFlag::LuauCompileTableBuiltinsCreateClear && builtin.method == \"create\") return LBF_TABLE_CREATE;"
+  },
+  "LuauCompileTableFoldFix": {
+    "source": "Compiler/src/ConstantFolding.cpp",
+    "line": 665,
+    "usage": "if (!FFlag::LuauCompileTableFoldFix && isLvalue_DEPRECATED) markEscaped(idx->index);"
+  },
+  "LuauCoroutineFinally": {
+    "source": "VM/src/lapi.cpp",
+    "line": 1286,
+    "usage": "LUAU_ASSERT(FFlag::LuauCoroutineFinally); return L->finalizers ? 1 : 0;"
+  },
+  "LuauCoroutineFinallyAnalysis": {
+    "source": "Analysis/src/EmbeddedBuiltinDefinitions.cpp",
+    "line": 482,
+    "usage": "if (FFlag::LuauCoroutineFinallyAnalysis) result += kBuiltinDefinitionCoroutineSrc;"
+  },
+  "LuauCyclicRequireShortCircuit": {
+    "source": "Require/src/RequireImpl.cpp",
+    "line": 62,
+    "usage": "if (FFlag::LuauCyclicRequireShortCircuit && cached && lua_istable(L, -1)) // Check if the cached value is a placeholder (has the shared placeholder metatable)."
+  },
+  "LuauCyclicRequireTopLevelAccessError": {
+    "source": "Analysis/src/Frontend.cpp",
+    "line": 1424,
+    "usage": "LUAU_ASSERT(FFlag::LuauCyclicRequireTopLevelAccessError); ScopePtr rootScope = module->getModuleScope();"
+  },
+  "LuauCyclicRequireTypeInference": {
+    "source": "Analysis/src/Frontend.cpp",
+    "line": 541,
+    "usage": "if (FFlag::LuauCyclicRequireTypeInference) computeSCCs(buildQueue);"
+  },
+  "LuauDeclarationFixCrashOnBadUnicode": {
+    "source": "Ast/src/Parser.cpp",
+    "line": 2071,
+    "usage": "else if ((!FFlag::LuauDeclarationFixCrashOnBadUnicode || lexer.current().type == Lexeme::Name) && AstName(lexer.current().name) == \"extern\") if (FFlag::LuauDeclarationFixCrashOnBadUnicode)"
+  },
+  "LuauDisallowRedefiningBuiltinTypes": {
+    "source": "Analysis/src/ConstraintGenerator.cpp",
+    "line": 968,
+    "usage": "if (FFlag::LuauDisallowRedefiningBuiltinTypes && globalScope->builtinTypeNames.contains(alias->name.value)) reportError(alias->location, DuplicateTypeDefinition{alias->name.value});"
+  },
+  "LuauDoesCallErrorUnwrapsGroups": {
+    "source": "Analysis/src/TypeInfer.cpp",
+    "line": 69,
+    "usage": "const AstExpr* func = FFlag::LuauDoesCallErrorUnwrapsGroups ? unwrapGroup(call->func) : call->func; const AstExprGlobal* global = func->as<AstExprGlobal>();"
+  },
+  "LuauDoNotCrashOnRecursiveSetType": {
+    "source": "Analysis/src/TypeUtils.cpp",
+    "line": 79,
+    "usage": "if (FFlag::LuauDoNotCrashOnRecursiveSetType) OccursCheck oc{needle};"
+  },
+  "LuauEarlyExitUnifierInstantiation": {
+    "source": "Analysis/src/Unifier2.cpp",
+    "line": 319,
+    "usage": "if (FFlag::LuauEarlyExitUnifierInstantiation && genericSubstitutions.empty() && genericPackSubstitutions.empty()) return ty;"
+  },
+  "LuauEqualityConstraintBinds": {
+    "source": "Analysis/src/ConstraintSolver.cpp",
+    "line": 2727,
+    "usage": "if (FFlag::LuauEqualityConstraintBinds) // TODO CLI-234809: This is fairly conservative as it only fires when"
+  },
+  "LuauErrorSuppressionForIndexers": {
+    "source": "Analysis/src/Subtyping.cpp",
+    "line": 2246,
+    "usage": "if (FFlag::LuauErrorSuppressionForIndexers) record(isCovariantWith(env, *subTable->indexer, *superTable->indexer, scope));"
+  },
+  "LuauExperimentalIfLocalAnalysis": {
+    "source": "Analysis/src/ConstraintGenerator.cpp",
+    "line": 2163,
+    "usage": "if (FFlag::LuauExperimentalIfLocalAnalysis && ifStatement->conditionLocal) std::optional<TypeId> annotatedType;"
+  },
+  "LuauExperimentalIfLocalSyntax": {
+    "source": "Ast/src/Parser.cpp",
+    "line": 589,
+    "usage": "if (FFlag::LuauExperimentalIfLocalSyntax) if (lexer.current().type == Lexeme::ReservedLocal)"
+  },
+  "LuauExperimentalWhileLocalAnalysis": {
+    "source": "Analysis/src/ConstraintGenerator.cpp",
+    "line": 1787,
+    "usage": "const bool isWhileLocal = FFlag::LuauExperimentalWhileLocalAnalysis && (while_->conditionLocal != nullptr); ScopePtr whileScope = isWhileLocal ? childScope(while_->body, scope) : childScope(while_, scope);"
+  },
+  "LuauExperimentalWhileLocalSyntax": {
+    "source": "Ast/src/Parser.cpp",
+    "line": 724,
+    "usage": "if (FFlag::LuauExperimentalWhileLocalSyntax) if (lexer.current().type == Lexeme::ReservedLocal)"
+  },
+  "LuauExplicitGenericConstraints": {
+    "source": "Ast/src/Parser.cpp",
+    "line": 4871,
+    "usage": "if (FFlag::LuauExplicitGenericConstraints && withGenericConstraints && lexer.current().type == ':') constraintColonPosition = lexer.current().location.begin;"
+  },
+  "LuauExportAnnotationBinding": {
+    "source": "Analysis/src/Module.cpp",
+    "line": 436,
+    "usage": "if (FFlag::LuauExportAnnotationBinding) if (localStat->vars.size != localStat->values.size || i >= localStat->values.size || local->annotation)"
+  },
+  "LuauExportedTypesParticipateInScc": {
+    "source": "Compiler/src/Compiler.cpp",
+    "line": 417,
+    "usage": "LUAU_ASSERT(FFlag::LuauExportedTypesParticipateInScc); LUAU_ASSERT(exports.hasTypeExports);"
+  },
+  "LuauExportTypecheckTypepacks": {
+    "source": "Analysis/src/Module.cpp",
+    "line": 410,
+    "usage": "if (FFlag::LuauExportTypecheckTypepacks) if (TypePackId* tp = module->astTypePacks.find(expr))"
+  },
+  "LuauExportValueSyntax": {
+    "source": "Ast/src/Parser.cpp",
+    "line": 514,
+    "usage": "if (FFlag::LuauExportValueSyntax) Lexeme current = lexer.current();"
+  },
+  "LuauExportValueTypecheck": {
+    "source": "Analysis/src/Frontend.cpp",
+    "line": 1556,
+    "usage": "if (FFlag::LuauExportValueSyntax && FFlag::LuauExportValueTypecheck) module->scopes = cgData[i].cgScopes;"
+  },
+  "LuauEZAddBuiltins": {
+    "source": "Analysis/src/EmbeddedBuiltinDefinitions.cpp",
+    "line": 472,
+    "usage": "if (FFlag::LuauEZAddBuiltins) return buildBuiltinTypeDefinitions();"
+  },
+  "LuauFillInUninitializedGlobals": {
+    "source": "Analysis/src/ConstraintGenerator.cpp",
+    "line": 466,
+    "usage": "if (FFlag::LuauFillInUninitializedGlobals) // It's ok for us to iterate over a hash set here: the order in which"
+  },
+  "LuauFixIndexerSubtypingOrdering": {
+    "source": "Analysis/src/Unifier.cpp",
+    "line": 2001,
+    "usage": "if (FFlag::LuauFixIndexerSubtypingOrdering) innerState->tryUnify_(prop.type_DEPRECATED(), superTable->indexer->indexResultType);"
+  },
+  "LuauFixNormalizeFunctionIntersections": {
+    "source": "Analysis/src/Normalize.cpp",
+    "line": 3045,
+    "usage": "std::optional<TypePackId> retTypesOpt = FFlag::LuauFixNormalizeFunctionIntersections ? intersectionOfTypePacks_INTERNAL(hftv->retTypes, tftv->retTypes)"
+  },
+  "LuauForceLess": {
+    "source": "Analysis/src/ConstraintSolver.cpp",
+    "line": 1043,
+    "usage": "if (FFlag::LuauForceLess) force = false;"
+  },
+  "LuauFunctionGenericDefaults": {
+    "source": "Ast/src/Parser.cpp",
+    "line": 2015,
+    "usage": "parseGenericTypeList(/* withDefaultValues= */ FFlag::LuauFunctionGenericDefaults, /* withGenericConstraints= */ true); MatchLexeme matchParen = lexer.current();"
+  },
+  "LuauGcHeapShrinkFix": {
+    "source": "VM/src/lgc.cpp",
+    "line": 1415,
+    "usage": "if (DFFlag::LuauGcHeapShrinkFix) allocationrate = getheapgrowth(g->gcstats.atomicstarttotalsizebytes, g->gcstats.endtotalsizebytes) / allocationduration;"
+  },
+  "LuauGcTraceUdata": {
+    "source": "VM/src/lgc.cpp",
+    "line": 256,
+    "usage": "if (FFlag::LuauGcTraceUdata) gray2black(o); // udata are never gray"
+  },
+  "LuauImproveUniqueTableWidthSubtyping": {
+    "source": "Analysis/src/Subtyping.cpp",
+    "line": 2222,
+    "usage": "if (FFlag::LuauImproveUniqueTableWidthSubtyping) result = isCovariantWith(env, Property::readonly(builtinTypes->nilType), superProp, name, scope);"
+  },
+  "LuauInferPartialExplicitCallGenerics": {
+    "source": "Analysis/src/ConstraintSolver.cpp",
+    "line": 2998,
+    "usage": "if (!FFlag::LuauInferPartialExplicitCallGenerics) if (const auto gen = get<GenericType>(follow(generic)); gen && gen->constraint)"
+  },
+  "LuauInlinerNamecallSelfFromMove": {
+    "source": "Bytecode/src/BytecodeGraph.cpp"
+  },
+  "LuauInstantiateInSubtyping": {
+    "source": "Analysis/src/Unifier.cpp",
+    "line": 1683,
+    "usage": "if (FFlag::LuauInstantiateInSubtyping && shouldInstantiate) std::unique_ptr<Instantiation> instantiation = std::make_unique<Instantiation>(&log, types, builtinTypes, scope->level, scope);"
+  },
+  "LuauIsYieldableSimplify": {
+    "source": "VM/src/ldo.cpp",
+    "line": 863,
+    "usage": "if (!FFlag::LuauIsYieldableSimplify) return L->nCcalls <= L->baseCcalls;"
+  },
+  "LuauKnowsTheDataModel4": {
+    "source": "Analysis/src/Frontend.cpp"
+  },
+  "LuauLoadExplicitGcDisable": {
+    "source": "VM/src/lvmload.cpp",
+    "line": 69,
+    "usage": "if (FFlag::LuauLoadExplicitGcDisable) originalGcDisabled = global->gcdisabled;"
+  },
+  "LuauNamedTypePacks": {
+    "source": "Ast/src/Parser.cpp",
+    "line": 3267,
+    "usage": "if (!names.empty() && (!FFlag::LuauNamedTypePacks || !allowPack)) forceFunctionType = true;"
+  },
+  "LuauNonreentrantLookupTableProp": {
+    "source": "Analysis/src/ConstraintSolver.cpp",
+    "line": 1990,
+    "usage": "FFlag::LuauNonreentrantLookupTableProp ? lookupTableProp(constraint, subjectType, c.prop, ValueContext::RValue, c.inConditional, c.suppressSimplification)"
+  },
+  "LuauOneBitAssumedConstraintTracking": {
+    "source": "Analysis/src/Subtyping.cpp",
+    "line": 236,
+    "usage": "if (FFlag::LuauOneBitAssumedConstraintTracking) assumingConstraints |= other.assumingConstraints;"
+  },
+  "LuauOnlyCheckWidthSubtypingForReadOnlyProperty": {
+    "source": "Analysis/src/Subtyping.cpp",
+    "line": 2210,
+    "usage": "if (FFlag::LuauOnlyCheckWidthSubtypingForReadOnlyProperty) // Under width subtyping, {} <: { read X: T } if `X` is"
+  },
+  "LuauOptimizeExportTable": {
+    "source": "Compiler/src/Compiler.cpp",
+    "line": 204,
+    "usage": "if (FFlag::LuauOptimizeExportTable && exports.exportedTableCid != -1 && exports.exportedTableCid < 32768) bytecode.emitAD(LOP_DUPTABLE, tableReg, static_cast<int16_t>(exports.exportedTableCid));"
+  },
+  "LuauOptimizeStringGsub": {
+    "source": "VM/src/lstrlib.cpp",
+    "line": 910,
+    "usage": "if (DFFlag::LuauOptimizeStringGsub && !anchor && lp > 0 && isliteralpattern(p, lp)) // replacement strings without escapes can be appended as is; this is determined on the first match"
+  },
+  "LuauOptimizeStringSplit": {
+    "source": "VM/src/lstrlib.cpp",
+    "line": 1179,
+    "usage": "if (DFFlag::LuauOptimizeStringSplit) const char* end = haystack + haystackLen;"
+  },
+  "LuauPcallErrorContinuationReentry": {
+    "source": "VM/src/ldo.cpp",
+    "line": 699,
+    "usage": "if (FFlag::LuauPcallErrorContinuationReentry && L->status == SCHEDULED_REENTRY) // continuation scheduled a reentry into a nested call"
+  },
+  "LuauPromoteProto": {
+    "source": "VM/src/lvmexecute.cpp"
+  },
+  "LuauRbsConfigAliasResolution": {
+    "source": "Config/src/LuauConfig.cpp",
+    "line": 153,
+    "usage": "if (FFlag::LuauRbsConfigAliasResolution) return executeAndExtractConfig(L, callbacks, error);"
+  },
+  "LuauReduceTypeFunctionToSyntheticError": {
+    "source": "Analysis/src/Module.cpp",
+    "line": 217,
+    "usage": "if (FFlag::LuauReduceTypeFunctionToSyntheticError) result = builtinTypes->errorType;"
+  },
+  "LuauRefactorAutocompleteAncestry": {
+    "source": "Analysis/src/AstQuery.cpp",
+    "line": 373,
+    "usage": "if (FFlag::LuauRefactorAutocompleteAncestry) std::vector<AstNode*> ancestry;"
+  },
+  "LuauRefactorStringSemanticSubtyping": {
+    "source": "Analysis/src/Normalize.cpp",
+    "line": 119,
+    "usage": "if (FFlag::LuauRefactorStringSemanticSubtyping) if (subStr.isIntersection() && superStr.isIntersection())"
+  },
+  "LuauRuntimeFeedback": {
+    "source": "VM/src/lgc.cpp",
+    "line": 433,
+    "usage": "if (FFlag::LuauRuntimeFeedback && g->ecb.examinefunction && !f->lazychunk) if ((f->execflags & PEF_EXECLOCKED) == 0)"
+  },
+  "LuauSaltedInterningTable": {
+    "source": "VM/src/lstring.cpp",
+    "line": 84,
+    "usage": "if (FFlag::LuauSaltedInterningTable) stringtable* tb = &L->global->strt;"
+  },
+  "LuauSandboxFreezesVectorMetatable": {
+    "source": "VM/src/linit.cpp",
+    "line": 67,
+    "usage": "if (FFlag::LuauSandboxFreezesVectorMetatable) #if LUA_VECTOR_SIZE == 4"
+  },
+  "LuauSingleTypeOptionalPackReturnsAttributeParens": {
+    "source": "Ast/src/Parser.cpp",
+    "line": 2903,
+    "usage": "if (FFlag::LuauSingleTypeOptionalPackReturnsAttributeParens) if (varargAnnotation == nullptr && isTypeFollow(lexer.current().type))"
+  },
+  "LuauSkipDebugLocked": {
+    "source": "VM/src/ldebug.cpp",
+    "line": 437,
+    "usage": "if (FFlag::LuauSkipDebugLocked && enable) p->execflags |= PEF_DEBUGLOCKED;"
+  },
+  "LuauSkipUnusedTypeTraversals": {
+    "source": "Analysis/src/TypeChecker2.cpp",
+    "line": 165,
+    "usage": "if (FFlag::LuauSkipUnusedTypeTraversals) unscannedDeclStack = &declStack;"
+  },
+  "LuauSolverV2": {
+    "source": "Ast/src/Parser.cpp"
+  },
+  "LuauSubtypingSkipUnreadReasoning": {
+    "source": "Analysis/src/Subtyping.cpp",
+    "line": 297,
+    "usage": "if (FFlag::LuauSubtypingSkipUnreadReasoning && isSubtype) return *this;"
+  },
+  "LuauSupportNegationOfIntersectionType": {
+    "source": "Analysis/src/Normalize.cpp",
+    "line": 3592,
+    "usage": "else if (auto itv = get<IntersectionType>(t); FFlag::LuauSupportNegationOfIntersectionType && itv) // ~(A & B & C) => ~A | ~B | ~C"
+  },
+  "LuauTraverseScopeToFunction": {
+    "source": "Analysis/src/ConstraintSolver.cpp",
+    "line": 779,
+    "usage": "if (FFlag::LuauTraverseScopeToFunction) for (auto scope = freeTy->scope; !functionType && scope; scope = scope->parent.get())"
+  },
+  "LuauTypeCheckGeneralizedIterationSoundness": {
+    "source": "Analysis/src/TypeChecker2.cpp",
+    "line": 1176,
+    "usage": "if (FFlag::LuauTypeCheckGeneralizedIterationSoundness) if (!iteratorNorm->shouldSuppressErrors() && !iteratorNorm->isSubtypeOfTable())"
+  },
+  "LuauTypeCheckUseNotIterable": {
+    "source": "Analysis/src/TypeChecker2.cpp",
+    "line": 1180,
+    "usage": "if (FFlag::LuauTypeCheckUseNotIterable) reportError(NotIterable{iteratorTy}, forInStatement->values.data[0]->location);"
+  },
+  "LuauUseExplicitTypeArgsInGenerics": {
+    "source": "Analysis/src/AutocompleteCore.cpp",
+    "line": 137,
+    "usage": "if (FFlag::LuauUseExplicitTypeArgsInGenerics) TypeId funcType = nullptr;"
+  }
+}
