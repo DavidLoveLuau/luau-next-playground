@@ -126,7 +126,7 @@
       {/each}
     </nav>
     <div hidden={tab !== 'fflags'}>
-      <FFlagsSettings {russian} />
+      <FFlagsSettings {russian} onOpenExample={() => popoverEl.hidePopover()} />
     </div>
     {#if tab === 'settings'}
     <div>

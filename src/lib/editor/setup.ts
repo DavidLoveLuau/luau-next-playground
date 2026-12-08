@@ -9,7 +9,7 @@ import { EditorState, Compartment } from '@codemirror/state';
 import type { Extension, StateEffect } from '@codemirror/state';
 import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirror/commands';
 import { bracketMatching, indentOnInput, indentUnit } from '@codemirror/language';
-import { acceptCompletion, closeBrackets, closeBracketsKeymap } from '@codemirror/autocomplete';
+import { acceptCompletion, closeBrackets, closeBracketsKeymap, closeCompletion } from '@codemirror/autocomplete';
 import { highlightSelectionMatches, searchKeymap } from '@codemirror/search';
 
 import { luauTextMate, initLuauTextMate } from './textmate';
@@ -24,6 +24,7 @@ import { cursorLine, isRunning } from '$lib/stores/playground';
 import { keybindings, type KeybindingMode } from '$lib/stores/settings';
 import { runCode, stopExecution } from '$lib/luau/wasm';
 import { get } from 'svelte/store';
+import { effectiveFFlags } from '$lib/stores/fflags';
 
 let editorView: EditorView | null = null;
 let onChangeCallback: ((content: string) => void) | null = null;
@@ -35,10 +36,13 @@ let currentFile: string | null = null;
 // Compartments for dynamic reconfiguration
 const themeCompartment = new Compartment();
 const keybindingsCompartment = new Compartment();
+const languageCompartment = new Compartment();
 
 // Subscribe to theme and keybinding changes
 let unsubscribeTheme: (() => void) | null = null;
 let unsubscribeKeybindings: (() => void) | null = null;
+let unsubscribeFlags: (() => void) | null = null;
+let languageExtension: Extension;
 
 function getThemeExtension(): Extension {
   const mode = get(themeMode);
@@ -112,7 +116,7 @@ function createExtensions(onChange: (content: string) => void): Extension[] {
     ]),
     
     // Luau language + LSP extensions
-    luauTextMate(),
+    languageCompartment.of(languageExtension),
     luauIndentation(),
     ...luauLspExtensions(),
     
@@ -170,6 +174,13 @@ export function createEditor(
   onChange: (content: string) => void
 ): EditorView {
   onChangeCallback = onChange;
+  unsubscribeFlags = effectiveFFlags.subscribe((flags) => {
+    languageExtension = luauTextMate(flags);
+    if (editorView) {
+      closeCompletion(editorView);
+      reconfigureAll(languageCompartment.reconfigure(languageExtension));
+    }
+  });
 
   const state = EditorState.create({
     doc: initialContent,
@@ -210,6 +221,8 @@ export function createEditor(
  * Destroy the editor instance.
  */
 export function destroyEditor(): void {
+  unsubscribeFlags?.();
+  unsubscribeFlags = null;
   if (unsubscribeTheme) {
     unsubscribeTheme();
     unsubscribeTheme = null;

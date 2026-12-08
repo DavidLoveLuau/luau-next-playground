@@ -208,6 +208,82 @@ try {
     await run.click();
     await output.getByText('run after cancellation', { exact: true }).waitFor();
 
+    const classSource = 'local open class Example\n    private _value: number\nend\nlocal private = 1\nexample.open()\n--[[\nopen class InComment\n]]\nlocal value = [[\nopen class InString\n]]';
+    const classFlag = 'DebugLuauUserDefinedClasses';
+    const code = page.locator('.cm-line');
+    const keyword = async (line, word) => code.nth(line).evaluate((element, word) => {
+      const local = [...document.querySelectorAll('.cm-line span')].find((span) => span.textContent === 'local');
+      return [...element.querySelectorAll('span')].some((span) =>
+        span.textContent === word && getComputedStyle(span).color === getComputedStyle(local).color);
+    }, word);
+    await edit(classSource);
+    assert.equal(await keyword(0, 'class'), false);
+    await openFlags(classFlag);
+    await page.getByRole('checkbox', { name: new RegExp('^' + classFlag + '(?: |$)') }).check();
+    await page.keyboard.press('Escape');
+    await code.nth(1).locator('span').getByText('private', { exact: true }).waitFor();
+    assert.equal(await keyword(0, 'open'), true);
+    assert.equal(await keyword(0, 'class'), true);
+    assert.equal(await keyword(1, 'private'), true);
+    assert.equal(await keyword(3, 'private'), false);
+    assert.equal(await keyword(4, 'open'), false);
+    assert.equal(await keyword(6, 'open'), false);
+    assert.equal(await keyword(9, 'open'), false);
+    await edit('op');
+    await editor.press('Control+End');
+    await editor.press('Control+Space');
+    await page.getByRole('option', { name: /^open class\b/ }).waitFor();
+    await editor.press('Escape');
+    await edit('local open class Example\n    pri');
+    await editor.press('Control+End');
+    await editor.press('Control+Space');
+    await page.getByRole('option', { name: /^private\b/ }).waitFor();
+    await editor.press('Escape');
+    await openFlags(classFlag);
+    await page.getByRole('button', { name: 'Open example for ' + classFlag, exact: true }).click();
+    await page.getByRole('button', { name: 'Switch to classes.luau' }).waitFor();
+    await run.click();
+    await output.getByText('42', { exact: true }).waitFor()
+      .catch(async (error) => { throw new Error(await output.innerText(), { cause: error }); });
+    await check.click();
+    await output.getByText('✓ No type errors found', { exact: true }).waitFor()
+      .catch(async (error) => { throw new Error(await output.innerText(), { cause: error }); });
+    await openFlags(classFlag);
+    await reset.click();
+    await page.keyboard.press('Escape');
+    assert.equal(await keyword(0, 'class'), false);
+    console.log('PASS: class highlighting, member completion, live flag reset and runnable example');
+
+    const syntaxExamples = [
+      ['LuauExportValueSyntax', 'export-values', /^42$/, 'expo', /^export local\b/, 0, 'export'],
+      ['LuauExperimentalIfLocalSyntax', 'if-local', /^42$/, 'if lo', /^local\b/, 1, 'local'],
+      ['LuauExperimentalWhileLocalSyntax', 'while-local', /^42$/, 'while co', /^const\b/, 1, 'local'],
+      ['LuauNamedTypePacks', 'named-type-packs', /^Luau$/, 'local show: Callback<(', /^name: string\b/],
+      ['LuauExplicitGenericConstraints', 'generic-constraints', /^42$/, 'local function double<', /^T: number\b/],
+      ['LuauFunctionGenericDefaults', 'generic-defaults', /^Luau$/, 'local function empty<', /^T = string\b/],
+      ['LuauInferPartialExplicitCallGenerics', 'partial-generic-inference', /^Luau$/],
+    ];
+    for (const [name, file, expected, prefix, completion, line, highlighted] of syntaxExamples) {
+      await openFlags(name);
+      await page.getByRole('button', { name: 'Open example for ' + name, exact: true }).click();
+      await page.getByRole('button', { name: 'Switch to ' + file + '.luau' }).waitFor();
+      if (highlighted) assert.equal(await keyword(line, highlighted), true);
+      await run.click();
+      await output.getByText(expected).waitFor()
+        .catch(async (error) => { throw new Error(name + '\n' + await output.innerText(), { cause: error }); });
+      await check.click();
+      await output.getByText('✓ No type errors found', { exact: true }).waitFor()
+        .catch(async (error) => { throw new Error(name + '\n' + await output.innerText(), { cause: error }); });
+      if (prefix) {
+        await edit(prefix);
+        await editor.press('Control+End');
+        await editor.press('Control+Space');
+        await page.getByRole('option', { name: completion }).first().waitFor();
+        await editor.press('Escape');
+      }
+    }
+    console.log('PASS: other language-flag examples run and type-check, with contextual syntax completions');
+
     assert.deepEqual(pageErrors, []);
     assert.deepEqual(externalRequests.filter((request) => request.includes('clientsettingscdn')), []);
     console.log('PASS: stale execution cancelled; static deployment under a nested URL works without remote flags');

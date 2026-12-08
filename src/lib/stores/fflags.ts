@@ -19,6 +19,10 @@ function readOverrides(): Record<string, boolean> {
 const overrides = writable(readOverrides());
 export const fflagOverrides = { subscribe: overrides.subscribe };
 export const fflagCatalog = writable<FFlagCatalog | null>(null);
+export const effectiveFFlags = derived([fflagCatalog, overrides], ([$catalog, $overrides]) => ({
+  ...Object.fromEntries(Object.entries($catalog ?? {}).map(([name, flag]) => [name, flag.enabled])),
+  ...$overrides,
+}));
 export const serializedFFlags = derived(overrides, ($overrides) =>
   Object.entries($overrides).sort(([a], [b]) => a.localeCompare(b))
     .map(([name, enabled]) => name + '=' + (enabled ? 'True' : 'False')).join('\n')

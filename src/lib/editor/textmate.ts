@@ -12,6 +12,8 @@ import { StreamLanguage, LanguageSupport, type StringStream } from '@codemirror/
 import * as vsctm from 'vscode-textmate';
 import { createJsOnigLib } from './js-regex-engine';
 import luauGrammar from './Luau.tmLanguage.json';
+import type { CompletionContext } from '@codemirror/autocomplete';
+import { classFlag, experimentalCompletions, scanExperimentalLine, type ClassBlock, type SyntaxFlags, type SyntaxSpan } from './experimentalSyntax';
 
 // Singleton state
 let registry: vsctm.Registry | null = null;
@@ -120,28 +122,62 @@ function scopeToToken(scopes: string[]): string | null {
  */
 interface TMState {
   ruleStack: vsctm.StateStack;
-  lineTokens: Array<{ startIndex: number; endIndex: number; scopes: string[] }> | null;
-  lineText: string;
+  lineTokens: vsctm.IToken[];
+  block: ClassBlock | null;
+  spans: SyntaxSpan[];
+}
+
+function sourceText(line: string, tokens: vsctm.IToken[]): string {
+  return tokens.map((token, index) => {
+    const text = line.slice(token.startIndex, tokens[index + 1]?.startIndex ?? line.length);
+    const kind = scopeToToken(token.scopes);
+    if (kind === 'comment') return ' '.repeat(text.length);
+    if (kind === 'string') return '#'.repeat(text.length);
+    return text;
+  }).join('');
+}
+
+export function completeExperimentalSyntax(context: CompletionContext, flags: SyntaxFlags) {
+  let codeContext: { code: boolean; member: boolean } | undefined;
+  function readContext() {
+    if (codeContext) return codeContext;
+    let ruleStack = vsctm.INITIAL;
+    let block: ClassBlock | null = null;
+    const target = context.state.doc.lineAt(context.pos);
+    for (let number = 1; grammar && number <= target.number; number++) {
+      const line = context.state.doc.line(number);
+      const result = grammar.tokenizeLine(line.text, ruleStack);
+      if (number === target.number) {
+        const offset = context.pos - line.from;
+        const token = result.tokens.find((token) => token.startIndex < offset && token.endIndex >= offset)
+          ?? result.tokens[0];
+        const kind = token && scopeToToken(token.scopes);
+        codeContext = { code: kind !== 'comment' && kind !== 'string', member: block?.kind === 'class' };
+        return codeContext;
+      }
+      ruleStack = result.ruleStack;
+      if (flags[classFlag]) block = scanExperimentalLine(sourceText(line.text, result.tokens), flags, block).block;
+    }
+    return { code: false, member: false };
+  }
+  return experimentalCompletions(context, flags, () => readContext().member, () => readContext().code);
 }
 
 /**
  * Create a CodeMirror StreamLanguage that uses TextMate tokenization.
  */
-function createTextMateLanguage(): StreamLanguage<TMState> {
+function createTextMateLanguage(flags: SyntaxFlags): StreamLanguage<TMState> {
   return StreamLanguage.define<TMState>({
     name: 'luau',
     
     startState: (): TMState => ({
       ruleStack: vsctm.INITIAL,
-      lineTokens: null,
-      lineText: '',
+      lineTokens: [],
+      block: null,
+      spans: [],
     }),
     
-    copyState: (state: TMState): TMState => ({
-      ruleStack: state.ruleStack,
-      lineTokens: state.lineTokens,
-      lineText: state.lineText,
-    }),
+    copyState: (state: TMState): TMState => ({ ...state }),
     
     token: (stream: StringStream, state: TMState): string | null => {
       if (!grammar) {
@@ -156,24 +192,23 @@ function createTextMateLanguage(): StreamLanguage<TMState> {
         const result = grammar.tokenizeLine(lineText, state.ruleStack);
         
         state.ruleStack = result.ruleStack;
-        state.lineText = lineText;
-        
-        // Convert tokens to our format
-        state.lineTokens = result.tokens.map((t, i, arr) => ({
-          startIndex: t.startIndex,
-          endIndex: i < arr.length - 1 ? arr[i + 1].startIndex : lineText.length,
-          scopes: t.scopes,
-        }));
+        state.lineTokens = result.tokens;
+        const syntax = scanExperimentalLine(sourceText(lineText, result.tokens), flags, state.block);
+        state.block = syntax.block;
+        state.spans = syntax.spans;
       }
       
       // Find the token at the current position
       const pos = stream.pos;
-      const tokens = state.lineTokens || [];
-      
-      for (const token of tokens) {
-        if (pos >= token.startIndex && pos < token.endIndex) {
-          // Consume this token
-          stream.pos = token.endIndex;
+      const span = state.spans.find(({ to }) => pos < to);
+      if (span && pos >= span.from) {
+        stream.pos = span.to;
+        return span.token;
+      }
+      for (const [index, token] of state.lineTokens.entries()) {
+        const end = state.lineTokens[index + 1]?.startIndex ?? stream.string.length;
+        if (pos >= token.startIndex && pos < end) {
+          stream.pos = Math.min(end, span?.from ?? end);
           return scopeToToken(token.scopes);
         }
       }
@@ -191,18 +226,12 @@ function createTextMateLanguage(): StreamLanguage<TMState> {
   });
 }
 
-// Cached language instance
-let textMateLanguage: StreamLanguage<TMState> | null = null;
-
 /**
  * Get or create the TextMate-based Luau language.
  * Returns a fallback if TextMate isn't loaded yet.
  */
-export function luauTextMate(): LanguageSupport {
-  if (!textMateLanguage) {
-    textMateLanguage = createTextMateLanguage();
-  }
-  return new LanguageSupport(textMateLanguage);
+export function luauTextMate(flags: SyntaxFlags): LanguageSupport {
+  return new LanguageSupport(createTextMateLanguage(flags));
 }
 
 /**

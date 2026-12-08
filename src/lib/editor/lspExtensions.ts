@@ -13,7 +13,8 @@ import { autocompletion, startCompletion, type CompletionContext } from '@codemi
 import type { CompletionResult, Completion } from '@codemirror/autocomplete';
 import type { Extension } from '@codemirror/state';
 import { getDiagnostics, getAutocomplete, getHover, getAvailableModules, type LuauCompletion } from '$lib/luau/wasm';
-import { highlightLuauHtml } from './textmate';
+import { completeExperimentalSyntax, highlightLuauHtml } from './textmate';
+import { effectiveFFlags } from '$lib/stores/fflags';
 import { activeFile } from '$lib/stores/playground';
 import { get } from 'svelte/store';
 
@@ -283,7 +284,7 @@ function createLuauAutocomplete(): Extension[] {
 
   return [
     autocompletion({
-      override: [luauCompletionSource],
+      override: [luauCompletionSource, (context) => completeExperimentalSyntax(context, get(effectiveFFlags))],
       activateOnTyping: true,
       activateOnTypingDelay: 100,
       icons: true,
