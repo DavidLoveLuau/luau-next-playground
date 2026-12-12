@@ -1,12 +1,12 @@
 <script lang="ts">
-  import { LUAURC, configTemplate } from '$lib/luau/luaurc';
+  import { LUAURC } from '$lib/luau/luaurc';
   import { GLOBALS_FILE } from '$lib/luau/definitions';
   import Button from '$lib/components/Button.svelte';
   import { Icon, type IconName } from '$lib/icons';
   import ConfigPopover from '$lib/components/ConfigPopover.svelte';
   import EmbedPopover from '$lib/components/EmbedPopover.svelte';
   import CodeActions from '$lib/components/CodeActions.svelte';
-  import { files, activeFile, addFile, tabs, closeTab, validPath, setActiveFile, renameFile } from '$lib/stores/playground';
+  import { files, activeFile, addFile, filePath, tabs, closeTab, validPath, setActiveFile, renameFile } from '$lib/stores/playground';
   import { showBytecode, toggleBytecode } from '$lib/stores/settings';
   import { toggleTheme, themeMode } from '$lib/utils/theme';
   import { sharePlayground } from '$lib/utils/share';
@@ -47,17 +47,17 @@
 
   function focusInput(node: HTMLInputElement) {
     node.focus();
-    node.select();
+    node.setSelectionRange(node.value.lastIndexOf('/') + 1, node.value.length);
   }
 
   function handleAddFile() {
     if (!isCreatingFile) return;
     const trimmed = newFileName.trim();
     if (trimmed) {
-      const name = trimmed === LUAURC || trimmed.endsWith('.luau') ? trimmed : `${trimmed}.luau`;
+      const name = filePath(trimmed);
       if (Object.hasOwn($files, name)) setActiveFile(name);
       else if (!validPath(name)) alert("Invalid file path");
-      else addFile(name, name === LUAURC ? configTemplate : name === GLOBALS_FILE ? '-- Use export type to share types across files.\n' : '-- New file\n');
+      else addFile(name);
     }
     newFileName = '';
     isCreatingFile = false;
@@ -80,7 +80,7 @@
     
     const trimmed = editValue.trim();
     if (trimmed) {
-      const newName = trimmed === LUAURC || trimmed.endsWith('.luau') ? trimmed : `${trimmed}.luau`;
+      const newName = filePath(trimmed);
       if (newName !== originalName) {
         if (validPath(newName, originalName)) renameFile(originalName, newName);
         else alert("Invalid path or file already exists");
@@ -151,7 +151,14 @@
         title={fileName}
         aria-label="Switch to {fileName}"
         onclick={() => editingFileName !== fileName && setActiveFile(fileName)}
-        onkeydown={(e) => e.key === 'Enter' && editingFileName !== fileName && setActiveFile(fileName)}
+        onkeydown={(e) => {
+          if (e.target !== e.currentTarget) return;
+          if (e.key === 'Enter') setActiveFile(fileName);
+          if (e.key === 'F2' && !$isEmbed) {
+            e.preventDefault();
+            startEditing(fileName);
+          }
+        }}
         ondblclick={(e) => !$isEmbed && handleTabDblClick(fileName, e)}
         onpointerdown={(e) => !$isEmbed && handleTabPointerDown(fileName, e)}
         onpointerup={handleTabPointerUp}
@@ -165,6 +172,11 @@
             use:focusInput
             onblur={() => finishEditing(fileName)}
             onkeydown={(e) => {
+              if (e.key === 'Escape') {
+                editingFileName = null;
+                editValue = '';
+                e.currentTarget.parentElement?.focus();
+              }
               if (e.key === 'Enter') {
                 e.preventDefault();
                 e.stopPropagation();

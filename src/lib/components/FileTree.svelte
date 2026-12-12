@@ -2,7 +2,7 @@
   import { tick } from 'svelte';
   import { MediaQuery, SvelteSet } from 'svelte/reactivity';
   import { Icon } from '$lib/icons';
-  import { activeFile, files, removeFile, setActiveFile } from '$lib/stores/playground';
+  import { activeFile, addFile, addFolder, filePath, files, folders, removeFile, renameFile, setActiveFile, validPath } from '$lib/stores/playground';
   import PanelResize from './PanelResize.svelte';
 
   let { open = $bindable(false) }: { open?: boolean } = $props();
@@ -17,7 +17,7 @@
   const names = $derived.by(() => Object.keys($files));
   const root = $derived.by(() => {
     const tree = new Map<string, Entry>();
-    for (const path of names) {
+    for (const path of [...names, ...$folders.map(folder => folder + '/')]) {
       const parts = path.split('/');
       let parent = tree;
       let prefix = '';
@@ -26,17 +26,80 @@
         if (!parent.has(prefix)) parent.set(prefix, { name, path: prefix, children: new Map() });
         parent = parent.get(prefix)!.children!;
       }
-      parent.set(path, { name: parts.at(-1)!, path });
+      if (!path.endsWith('/')) parent.set(path, { name: parts.at(-1)!, path });
     }
     return tree;
   });
 
+  let menu = $state<{ x: number; y: number; parent: string }>();
+  let draft = $state<{ kind: 'file' | 'folder' | 'rename'; parent: string; original?: string }>();
+  let value = $state('');
+  let error = $state('');
+  let input = $state<HTMLInputElement>();
+
+  function context(event: MouseEvent) {
+    if (!open || !(event.target instanceof Element) || !panel?.contains(event.target) ||
+        event.target.closest('input')) return;
+    event.preventDefault();
+    draft = undefined;
+    const path = event.target.closest<HTMLElement>('[data-path]')?.dataset.path ?? '';
+    menu = {
+      x: Math.max(4, Math.min(event.clientX, innerWidth - 164)),
+      y: Math.max(4, Math.min(event.clientY, innerHeight - 80)),
+      parent: path.slice(0, path.lastIndexOf('/') + 1),
+    };
+    tick().then(() => panel?.querySelector<HTMLButtonElement>('.context button')?.focus());
+  }
+
+  async function begin(kind: 'file' | 'folder' | 'rename', original?: string) {
+    const parent = original ? original.slice(0, original.lastIndexOf('/') + 1) : menu?.parent ?? '';
+    menu = undefined;
+    collapsed.delete(parent);
+    value = original?.slice(parent.length) ?? '';
+    error = '';
+    draft = { kind, parent, original };
+    await tick();
+    input?.focus();
+    input?.setSelectionRange(0, value.endsWith('.luau') ? value.length - 5 : value.length);
+  }
+
+  function submit() {
+    if (!draft) return;
+    const { parent, kind, original } = draft;
+    const name = value.trim();
+    if (!name || name === '.' || name === '..' || /[\\/]/.test(name)) {
+      error = 'Enter a single name';
+      return;
+    }
+    const path = parent + name;
+    const target = kind === 'folder' ? path : filePath(path);
+    if (!validPath(target, original)) {
+      error = 'Invalid or duplicate name';
+      return;
+    }
+    draft = undefined;
+    if (original) renameFile(original, target);
+    else if (kind === 'folder') addFolder(target);
+    else addFile(target);
+    tick().then(() => panel?.querySelector<HTMLButtonElement>('.current .row')?.focus());
+  }
+
   function outside(event: PointerEvent) {
-    if (open && !docked && event.target instanceof Element &&
+    if (!(event.target instanceof Element)) return;
+    if (!event.target.closest('.context')) menu = undefined;
+    if (!event.target.closest('.draft')) draft = undefined;
+    if (open && !docked &&
         !panel?.contains(event.target) && !event.target.closest('#files-toggle')) open = false;
   }
 
   function handleKey(event: KeyboardEvent) {
+    if (event.key === 'Escape' && (menu || draft)) {
+      event.preventDefault();
+      menu = undefined;
+      draft = undefined;
+      tick().then(() => panel?.querySelector<HTMLButtonElement>('.current .row')?.focus());
+      return;
+    }
     if (event.key === 'ArrowDown' && event.target instanceof Element && event.target.id === 'files-toggle') {
       event.preventDefault();
       open = true;
@@ -50,28 +113,52 @@
 
   function select(path: string) {
     setActiveFile(path);
-    if (!docked) open = false;
+    if (!docked) {
+      open = false;
+      tick().then(() => document.querySelector<HTMLElement>('.tabs .current')?.focus());
+    }
   }
 </script>
 
-<svelte:window onpointerdown={outside} onkeydown={handleKey} />
+<svelte:window oncontextmenu={context} onpointerdown={outside} onkeydown={handleKey} />
 
-{#snippet branch(entries: Map<string, Entry>, depth: number)}
+{#snippet field(depth: number)}
+  <div class="draft" style:padding-left={8 + depth * 14 + 'px'}>
+    <input bind:this={input} bind:value aria-label={draft?.kind === 'rename' ? 'Rename file' : draft?.kind === 'folder' ? 'Folder name' : 'File name'}
+      placeholder={draft?.kind === 'folder' ? 'Folder name' : 'File name'}
+      oninput={() => error = ''}
+      onkeydown={event => { if (event.key === 'Enter' && !event.isComposing) submit(); }} />
+    {#if error}<small role="alert">{error}</small>{/if}
+  </div>
+{/snippet}
+
+{#snippet branch(entries: Map<string, Entry>, depth: number, parent: string)}
+  {#if draft?.parent === parent && !draft.original}
+    {@render field(depth)}
+  {/if}
   {#each [...entries.values()].sort((a,b) => Number(!!b.children) - Number(!!a.children) || a.name.localeCompare(b.name)) as entry (entry.path)}
     {@const path = entry.path}
     {#if entry.children}
-      <button class="row" style:padding-left={10 + depth * 18 + 'px'} aria-expanded={!collapsed.has(path)}
+      <button class="row" data-path={path} style:padding-left={10 + depth * 18 + 'px'} aria-expanded={!collapsed.has(path)}
         onclick={() => collapsed.has(path) ? collapsed.delete(path) : collapsed.add(path)}>
         <span class:rotate-90={!collapsed.has(path)}><Icon name="chevronRight" size={12} /></span>
         <Icon name="folder" size={17} />
         <span class="truncate">{entry.name}</span>
       </button>
       {#if !collapsed.has(path)}
-        {@render branch(entry.children, depth + 1)}
+        {@render branch(entry.children, depth + 1, path)}
       {/if}
+    {:else if draft?.original === path}
+      {@render field(depth)}
     {:else}
-      <div class="leaf" class:current={$activeFile === path}>
+      <div data-path={path} class="leaf" class:current={$activeFile === path}>
         <button class="row" style:padding-left={29 + depth * 18 + 'px'} title={path}
+          onkeydown={event => {
+            if (event.key === 'F2') {
+              event.preventDefault();
+              begin('rename', path);
+            }
+          }}
           aria-current={$activeFile === path ? 'page' : undefined} onclick={() => select(path)}>
           <Icon name="cube" size={17} class="text-(--accent)" />
           <span class="truncate">{entry.name}</span>
@@ -97,7 +184,13 @@
         </button>
       {/if}
     </div>
-    <nav>{@render branch(root, 0)}</nav>
+    <nav>{@render branch(root, 0, '')}</nav>
+    {#if menu}
+      <div class="context" style:left={menu.x + 'px'} style:top={menu.y + 'px'}>
+        <button onclick={() => begin('file')}><Icon name="cube" size={16} />New File</button>
+        <button onclick={() => begin('folder')}><Icon name="folder" size={16} />New Folder</button>
+      </div>
+    {/if}
     {#if docked}
       <PanelResize left label="Resize Files" bind:width />
     {/if}
@@ -137,6 +230,20 @@
     background: var(--bg-secondary);
     border-bottom: 1px solid var(--border-color);
   }
+  .context {
+    position: fixed;
+    z-index: 60;
+    width: 160px;
+    padding: 4px;
+    border-radius: 7px;
+    background: var(--bg-editor);
+    border: 1px solid var(--border-color);
+    box-shadow: 0 4px 16px #0f172a24;
+  }
+  .context button { width: 100%; height: 30px; padding: 0 9px; color: inherit; border-radius: 4px; }
+  .draft { padding: 2px 6px; }
+  .draft input { width: 100%; background: var(--bg-editor); border: 1px solid var(--accent); padding: 2px 5px; border-radius: 3px; }
+  .draft small { color: var(--text-secondary); }
   nav { padding: 5px 0; overflow: auto; }
   button, .leaf { display: flex; align-items: center; }
   button { cursor: pointer; gap: 7px; color: var(--text-secondary); }
