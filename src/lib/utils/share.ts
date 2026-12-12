@@ -4,7 +4,7 @@
  * Encodes playground state into URL-safe compressed format using lz-string.
  */
 
-import { files, activeFile } from '$lib/stores/playground';
+import { files, folders, entryPoint, activeFile } from '$lib/stores/playground';
 import { settings, showBytecode, type PlaygroundSettings } from '$lib/stores/settings';
 import { type ThemeMode } from '$lib/utils/theme';
 import { type EmbedControls } from '$lib/stores/embed';
@@ -60,6 +60,8 @@ function toMinimalState(state: ShareState): MinimalShareState {
     minimal.b = true;
   }
   
+  if (state.folders?.length) minimal.d = state.folders;
+  if (state.entry) minimal.e = state.entry;
   return minimal;
 }
 
@@ -75,7 +77,8 @@ export function encodeState(state: ShareState): string {
 function currentState(): ShareState {
   return {
     files: get(files),
-    active: get(activeFile),
+    active: get(activeFile) || Object.keys(get(files))[0],
+    entry: get(entryPoint), folders: get(folders),
     v: CURRENT_VERSION,
     settings: get(settings),
     showBytecode: get(showBytecode),
@@ -129,6 +132,7 @@ export function generateEmbedCode(
 export async function sharePlayground(): Promise<boolean> {
   const url = generatePlaygroundUrl();
 
+  if (url.href.length > 16000 && !confirm("Long link. Some apps may truncate it. Copy anyway?")) return false;
   if (await copyText(url.toString())) return true;
 
   // Fallback: update URL in address bar

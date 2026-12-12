@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 
 export async function testLuaurc(page, url) {
+  await page.addInitScript(() => localStorage.setItem('requireStyle','alias'));
   await page.goto(url);
   const editor = page.locator('.cm-content').first();
   const output = page.getByRole('region', { name: 'Results' });
@@ -28,8 +29,11 @@ export async function testLuaurc(page, url) {
   await page.getByPlaceholder('filename').press('Enter');
   await edit('return { value = 42 }');
   await button('Add new file').click();
-  await page.getByTitle('Create .luaurc').click();
-  await editor.getByText(/"root"/).first().waitFor();
+  assert.equal(await page.getByTitle('Create .luaurc').count(), 0);
+  await page.getByPlaceholder('filename').fill('.luaurc');
+  await page.getByPlaceholder('filename').press('Enter');
+  await button('Switch to .luaurc').waitFor();
+  assert.equal((await editor.innerText()).trim(), '{}');
   await complete('{"lang', 'languageMode');
   await complete('{"languageMode":"non', 'nonstrict');
   await complete('{"aliases":{"lib":"./src/l', './src/lib');

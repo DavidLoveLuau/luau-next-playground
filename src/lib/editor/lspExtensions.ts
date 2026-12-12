@@ -16,7 +16,8 @@ import { getDiagnostics, getAutocomplete, getHover, getAvailableModules, type Lu
 import { completeExperimentalSyntax, highlightLuauHtml } from './textmate';
 import { suggestFFlags } from './flagSuggestions';
 import { effectiveFFlags } from '$lib/stores/fflags';
-import { LUAURC, readConfig } from '../luau/luaurc';
+import { modulePath, projectAliases } from '../luau/modulePaths';
+import { pathStyle, errorFiles } from '../stores/playground';
 import { activeFile, getAllFiles } from '$lib/stores/playground';
 import { get } from 'svelte/store';
 
@@ -32,7 +33,16 @@ function createLuauLinter() {
     const code = view.state.doc.toString();
     
     try {
+      const file = get(activeFile);
       const { diagnostics: luauDiagnostics } = await getDiagnostics(code);
+      if (file === get(activeFile) && getAllFiles()[file] === code) {
+        errorFiles.update(previous => {
+          const next = new Set(previous);
+          if (luauDiagnostics.some(d => d.severity === 'error')) next.add(file);
+          else next.delete(file);
+          return next;
+        });
+      }
 
       const lineCount = view.state.doc.lines;
       const diagnostics: Diagnostic[] = [];
@@ -120,24 +130,10 @@ function toRequirePathCompletions(modules: string[], currentFile: string): strin
   }
 
   const files = getAllFiles();
-  const { aliases } = readConfig(files[LUAURC], Object.keys(files));
+  const aliases = projectAliases(files);
   for (const [base, info] of variants) {
-    const dirs = currentFile.split('/').slice(0, -1);
-    const target = base.split('/');
-    while (dirs.length && target.length > 1 && dirs[0] === target[0]) {
-      dirs.shift();
-      target.shift();
-    }
-    const relative = (dirs.length ? '../'.repeat(dirs.length) : './') + target.join('/');
+    const relative = modulePath(currentFile, base, aliases, get(pathStyle));
     const count = Number(info.exact) + Number(info.luau) + Number(info.lua);
-
-    for (const [alias, directory] of aliases) {
-      if (!base.startsWith(directory)) continue;
-      const path = '@' + alias + '/' + base.slice(directory.length);
-      if (count === 1 || info.exact) completions.push(path);
-      if (count > 1 && info.luau) completions.push(path + '.luau');
-      if (count > 1 && info.lua) completions.push(path + '.lua');
-    }
 
     // Prefer extensionless ./path only when it resolves unambiguously.
     if (count === 1) {

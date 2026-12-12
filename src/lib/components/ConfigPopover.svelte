@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { pathStyle } from "../stores/playground";
   import { 
     settings, 
     setMode, 
@@ -361,6 +362,13 @@
     <div class="space-y-3">
       <span class="text-xs font-semibold text-(--text-secondary) uppercase tracking-wide">{russian ? 'Редактор' : 'Editor'}</span>
 
+      <label class="block text-xs text-(--text-muted)">
+        {russian ? 'Пути require' : 'Require paths'}
+        <select aria-label="Require paths" class="block w-full mt-1 px-2 py-1.5 rounded-md border border-(--border-color) bg-(--bg-tertiary) text-(--text-primary)" bind:value={$pathStyle}>
+          <option value="alias">{russian ? 'Ближайший алиас' : 'Most specific alias'}</option>
+          <option value="relative">{russian ? 'От скрипта' : 'Relative to script'}</option>
+        </select>
+      </label>
       <!-- Keybindings -->
       <div class="space-y-1.5">
         <label for="keybindings-select" class="text-xs text-(--text-muted)">{russian ? 'Клавиши' : 'Keybindings'}</label>

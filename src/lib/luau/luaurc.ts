@@ -2,7 +2,7 @@ import { parseTree, printParseErrorCode, type Node, type ParseError } from 'json
 import type { LuauLint } from './types';
 
 export const LUAURC = '.luaurc';
-export const configTemplate = '{\n  "aliases": {\n    "root": "./"\n  }\n}\n';
+export const configTemplate = '{}\n';
 export const modes = ['strict', 'nonstrict', 'nocheck'] as const;
 export const fields = ['languageMode', 'aliases', 'lint'];
 export type ConfigIssue = { from: number; to: number; message: string; severity: 'error' | 'warning' };

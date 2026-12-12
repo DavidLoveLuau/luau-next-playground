@@ -3,7 +3,7 @@ import { GLOBALS_FILE } from './definitions';
 // This module and settings.ts share the existing lint catalog promise.
 import { get, writable } from 'svelte/store';
 import {
-  activeFile, appendOutput, clearOutput, getActiveFileContent, getAllFiles, scriptInput, lastAction, setExecutionTime, setRunning,
+  entryPoint, activeFile, appendOutput, clearOutput, getActiveFileContent, getAllFiles, scriptInput, lastAction, setExecutionTime, setRunning,
 } from '$lib/stores/playground';
 import { settings, type PlaygroundSettings } from '$lib/stores/settings';
 import { fflagCatalog, serializedFFlags } from '$lib/stores/fflags';
@@ -283,15 +283,17 @@ function finishAction(id: number) {
 }
 
 export async function runCode() {
-  if ([LUAURC, GLOBALS_FILE].includes(get(activeFile))) return checkCode();
+  const runFile = get(entryPoint) || get(activeFile);
+  if (!runFile) return;
+  if ([LUAURC, GLOBALS_FILE].includes(runFile)) return checkCode();
   const id = startAction('execution');
-  const fileName = get(activeFile);
+  const fileName = runFile;
   appendOutput({ type: 'log', text: 'Running ' + fileName + '...' });
 
   try {
     const input = get(scriptInput);
     const { result, elapsed } = await request('execution', {
-      type: 'execute', fileName, code: getActiveFileContent(), input, interactive: !input && !get(isEmbed), sources: getAllFiles(),
+      type: 'execute', fileName, code: getAllFiles()[fileName], input, interactive: !input && !get(isEmbed), sources: getAllFiles(),
     });
     if (currentRunId !== id) return;
     setExecutionTime(elapsed);
@@ -307,6 +309,7 @@ export async function runCode() {
 }
 
 export async function checkCode() {
+  if (!get(activeFile)) return;
   const id = startAction('analysis');
   const fileName = get(activeFile);
   appendOutput({ type: 'log', text: 'Type checking ' + fileName + '...' });

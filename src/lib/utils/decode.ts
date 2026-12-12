@@ -5,6 +5,8 @@ import LZString from 'lz-string';
 export interface ShareState {
   files: Record<string, string>;
   active: string;
+  folders?: string[];
+  entry?: string;
   v: number; // Version for future compatibility
   settings?: PlaygroundSettings;
   showBytecode?: boolean;
@@ -12,6 +14,8 @@ export interface ShareState {
 
 // Minimal share state (for URL compression)
 export interface MinimalShareState {
+  d?: string[];
+  e?: string;
   c?: string; // Single file content (when using default filename)
   f?: Record<string, string>; // Files (when multiple or non-default name)
   a?: string; // Active file (only if multiple files)
@@ -47,6 +51,7 @@ function fromMinimalState(minimal: MinimalShareState): ShareState | null {
   return {
     files,
     active,
+    folders: minimal.d, entry: minimal.e,
     v: minimal.v,
     settings: minimal.s ? { ...defaultSettings, ...minimal.s } : undefined,
     showBytecode: minimal.b ?? false,

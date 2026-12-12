@@ -10,7 +10,7 @@
   import PanelResize from '$lib/components/PanelResize.svelte';
   import BytecodeView from '$lib/components/BytecodeView.svelte';
   import { settings, showBytecode } from '$lib/stores/settings';
-  import { files, activeFile, scriptInput } from '$lib/stores/playground';
+  import { files, activeFile, saveError, folders, entryPoint, scriptInput } from '$lib/stores/playground';
   import { isEmbed, embedExpandId, embedHostReady, embedTheme } from '$lib/stores/embed';
   import { initTheme, setTheme } from '$lib/utils/theme';
   import { loadLuauWasm, sendInput, waitingForInput } from '$lib/luau/wasm';
@@ -52,7 +52,7 @@
     if (!window.location.hash) return;
     const url = new URL(window.location.href);
     url.hash = '';
-    window.history.replaceState(null, '', url.toString());
+    window.history.replaceState({ sharedDraft: true }, '', url.toString());
   }
 
   // Changing only the hash doesn't reload the page, so reload only when a 
@@ -69,7 +69,7 @@
     if ($isEmbed) return;
     if (parseStateFromHash(window.location.hash) === null) return;
 
-    const stateChanges = derived([files, activeFile, settings, showBytecode], (values) => values);
+    const stateChanges = derived([files, activeFile, folders, entryPoint, settings, showBytecode], (values) => values);
     let isFirstEmission = true;
     let unsubscribe: () => void = () => {};
 
@@ -131,7 +131,12 @@
       <div class="flex-1 min-h-0 overflow-hidden flex {$showBytecode ? 'flex-col md:flex-row' : ''}">
         <!-- Editor - takes remaining space -->
         <div class="relative min-w-0 min-h-0 overflow-hidden flex-1">
-          <Editor />
+          {#if $activeFile}
+            <Editor />
+          {:else}
+            <button class="w-full h-full text-sm text-(--text-secondary)" onclick={() => filesOpen=true}>Open a file · Ctrl+P</button>
+          {/if}
+          {#if $saveError}<div role="alert" class="absolute bottom-1 right-2 bg-(--bg-editor)">Autosave failed. Export ZIP to keep your work.</div>{/if}
           {#if overlayActions}
             <CodeActions overlay showCopy showOpen showExpand={!!$embedExpandId && $embedHostReady} expandId={$embedExpandId} />
           {/if}

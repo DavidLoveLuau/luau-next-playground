@@ -17,6 +17,7 @@ export interface PlaygroundState {
 }
 
 interface PersistedPlaygroundState {
+  entry?: string;
   tabs?: string[];
   folders?: string[];
   files: Record<string, string>;
@@ -42,22 +43,28 @@ end
 print("Sum:", sum)
 `;
 
+// Shared drafts live in the current tab. A reload keeps the draft without
+// replacing the user's local project or changing a newly opened Playground.
+const shared = typeof window !== 'undefined' && (!!parseStateFromHash(window.location.hash) || history.state?.sharedDraft === true);
+function projectStorage() {
+  return shared ? sessionStorage : localStorage;
+}
 function loadFromStorage(): PersistedPlaygroundState | null {
   if (typeof window === 'undefined') return null;
   if (detectEmbedMode()) return null;
 
   try {
-    const stored = localStorage.getItem(PLAYGROUND_STORAGE_KEY);
+    const stored = projectStorage().getItem(PLAYGROUND_STORAGE_KEY);
     if (!stored) return null;
 
     const parsed = JSON.parse(stored) as Partial<PersistedPlaygroundState>;
     if (!parsed.files || typeof parsed.files !== 'object') return null;
-    if (!parsed.activeFile || typeof parsed.activeFile !== 'string') return null;
+    if (typeof parsed.activeFile !== 'string') return null;
 
     const fileNames = Object.keys(parsed.files);
     if (fileNames.length === 0) return null;
-    if (!(parsed.activeFile in parsed.files)) return null;
-    return { folders: parsed.folders, tabs: parsed.tabs, files: parsed.files as Record<string, string>, activeFile: parsed.activeFile };
+    if (parsed.activeFile && !Object.hasOwn(parsed.files,parsed.activeFile)) return null;
+    return { entry: parsed.entry, folders: parsed.folders, tabs: parsed.tabs, files: parsed.files as Record<string, string>, activeFile: parsed.activeFile };
   } catch {
     return null;
   }
@@ -73,7 +80,7 @@ function getInitialState(): PersistedPlaygroundState {
   
   const state = parseStateFromHash(window.location.hash);
   if (state && Object.keys(state.files).length > 0 && state.active in state.files) {
-    return { files: state.files, activeFile: state.active };
+    return { entry: state.entry, folders: state.folders, files: state.files, activeFile: state.active };
   }
 
   if (detectEmbedMode()) {
@@ -84,6 +91,16 @@ function getInitialState(): PersistedPlaygroundState {
 }
 
 const initialState = getInitialState();
+export const entryPoint = writable(initialState.entry && Object.hasOwn(initialState.files,initialState.entry) ? initialState.entry : '');
+export const pathStyle = writable<import('../luau/modulePaths').PathStyle>('alias');
+try {
+  const value = localStorage.getItem('requireStyle');
+  if (value === 'relative' || value === 'alias') pathStyle.set(value);
+  pathStyle.subscribe(style => { try { localStorage.setItem('requireStyle',style); } catch {} });
+} catch {}
+export const errorFiles = writable(new Set<string>());
+export const saveError = writable(false);
+
 
 // Stores - initialized with URL state if available
 export const files = writable<Record<string, string>>(initialState.files);
@@ -93,7 +110,7 @@ export const folders = writable<string[]>(Array.isArray(initialState.folders)
 const restored = Array.isArray(initialState.tabs)
   ? initialState.tabs.filter(name => Object.hasOwn(initialState.files, name))
   : Object.keys(initialState.files);
-export const tabs = writable([...new Set([...restored, initialState.activeFile])]);
+export const tabs = writable([...new Set([...restored, ...(initialState.activeFile ? [initialState.activeFile] : [])])]);
 export const scriptInput = writable('');
 export const activeFile = writable<string>(initialState.activeFile);
 export const output = writable<OutputLine[]>([]);
@@ -128,24 +145,27 @@ function saveToStorage(): void {
     const a = get(activeFile);
     const fileNames = Object.keys(f);
     if (fileNames.length === 0) return;
-    if (!(a in f)) return;
+    if (a && !Object.hasOwn(f,a)) return;
 
     const state: PersistedPlaygroundState = {
+      entry: get(entryPoint),
       folders: get(folders),
       tabs: get(tabs),
       files: f,
       activeFile: a,
     };
 
-    localStorage.setItem(PLAYGROUND_STORAGE_KEY, JSON.stringify(state));
+    projectStorage().setItem(PLAYGROUND_STORAGE_KEY, JSON.stringify(state));
+    saveError.set(false);
   } catch {
-    // Ignore storage errors
+    saveError.set(true);
   }
 }
 
 // Persist editor state (files + active file) between reloads
 if (typeof window !== 'undefined' && !detectEmbedMode()) {
   const scheduleSave = debounce(saveToStorage, 250);
+  entryPoint.subscribe(scheduleSave);
   folders.subscribe(scheduleSave);
   tabs.subscribe(scheduleSave);
   window.addEventListener('pagehide', saveToStorage);
@@ -159,13 +179,14 @@ export function filePath(input: string) {
 }
 
 export function addFolder(path: string) {
-  if (!validPath(path)) return;
+  if (path === LUAURC || !validPath(path)) return;
   folders.update(paths => [...paths, path]);
 }
 
 export function validPath(name: string, previous?: string) {
+  if (/[\x00-\x1f"']/.test(name) || name.endsWith('/.luaurc') || name.endsWith('/.luaurc.luau')) return false;
   const parts = name.split('/');
-  if (parts.some(part => !part.trim() || part === '.' || part === '..' || part.includes('\\'))) return false;
+  if (parts.some(part => part === '__proto__' || part === 'constructor' || part === 'prototype' || !part.trim() || part === '.' || part === '..' || part.includes('\\'))) return false;
   if (parts[0].startsWith('@') || parts.at(-1) === '.luau') return false;
   if (get(folders).some(path => path === name || path.startsWith(name + '/'))) return false;
   return !Object.keys(get(files)).some(path => path !== previous &&
@@ -180,20 +201,48 @@ export function addFile(name: string, content?: string) {
   setActiveFile(name);
 }
 
+const closed: string[] = [];
+export function reopenTab() {
+  while (closed.length) {
+    const path = closed.pop()!;
+    if (Object.hasOwn(get(files),path)) return setActiveFile(path);
+  }
+}
 export function closeTab(name: string) {
   const open = get(tabs);
-  if (open.length <= 1 || !open.includes(name)) return;
+  if (!open.includes(name)) return;
+  closed.push(name);
+  if (closed.length > 50) closed.shift();
   const next = open.filter(path => path !== name);
   tabs.set(next);
-  if (get(activeFile) === name) activeFile.set(next[Math.min(open.indexOf(name), next.length - 1)]);
+  if (get(activeFile) === name) activeFile.set(next[Math.min(open.indexOf(name), next.length - 1)] ?? '');
 }
 
-export function removeFile(name: string) {
-  const remaining = Object.keys(get(files)).filter(path => path !== name);
-  if (!remaining.length) return;
-  if (get(tabs).length === 1 && get(activeFile) === name) setActiveFile(remaining[0]);
-  closeTab(name);
-  files.update(({ [name]: _, ...rest }) => rest);
+function inside(path: string, root: string) {
+  return path === root || path.startsWith(root + '/');
+}
+
+let deleted: { sources: Record<string,string>; dirs: string[]; open: string[]; entry: string } | undefined;
+export function removePaths(paths: string[]) {
+  const chosen = (name:string) => paths.some(path => inside(name,path));
+  const sources = Object.fromEntries(Object.entries(get(files)).filter(([name]) => chosen(name)));
+  const dirs = get(folders).filter(chosen);
+  if (Object.keys(sources).length === Object.keys(get(files)).length) return alert('Keep at least one project file.');
+  if (!confirm('Delete ' + paths.join(', ') + '?')) return;
+  deleted = { sources, dirs, open:get(tabs).filter(chosen), entry:chosen(get(entryPoint)) ? get(entryPoint) : '' };
+  deleted.open.forEach(closeTab);
+  if (deleted.entry) entryPoint.set('');
+  folders.update(all => all.filter(name => !chosen(name)));
+  files.update(all => Object.fromEntries(Object.entries(all).filter(([name]) => !chosen(name))));
+}
+export function undoDelete() {
+  if (!deleted) return;
+  if (![...Object.keys(deleted.sources),...deleted.dirs].every(name => validPath(name))) return alert('Cannot restore over existing paths.');
+  files.set({...get(files), ...deleted.sources});
+  folders.set([...get(folders), ...deleted.dirs]);
+  deleted.open.forEach(setActiveFile);
+  if (!get(entryPoint)) entryPoint.set(deleted.entry);
+  deleted = undefined;
 }
 
 export function updateFile(name: string, content: string) {
@@ -201,20 +250,43 @@ export function updateFile(name: string, content: string) {
 }
 
 export function renameFile(oldName: string, newName: string) {
-  if (oldName === newName || !validPath(newName, oldName)) return;
-  tabs.update(open => open.map(path => path === oldName ? newName : path));
-  
-  files.update((f) => {
-    const content = f[oldName];
-    const { [oldName]: _, ...rest } = f;
-    return { ...rest, [newName]: content };
-  });
-  
-  // Update active file if we renamed it
-  const currentActive = get(activeFile);
-  if (currentActive === oldName) {
-    activeFile.set(newName);
+  return transferPaths(new Map([[oldName,newName]]), false);
+}
+
+export async function transferPaths(plan: Map<string,string>, copy: boolean) {
+  const before = get(files), dirs = get(folders);
+  const all = [...Object.keys(before),...dirs];
+  const targets = [...plan.values()];
+  for (const [old,path] of plan) {
+    if (old === LUAURC || old === GLOBALS_FILE || path === LUAURC || path === GLOBALS_FILE) return alert('Project configuration and definitions stay at the root.');
+    if (!all.some(name => inside(name,old)) || inside(path,old) || !validPath(path) ||
+        targets.filter(other => inside(path,other)).length !== 1) return alert('Invalid destination or name conflict: ' + path);
   }
+  function map(name:string) {
+    for (const [old,path] of plan) if (inside(name,old)) return path + name.slice(old.length);
+    return name;
+  }
+  const after = Object.fromEntries(Object.entries(before).map(([name,source]) => [map(name),source]));
+  const moved = dirs.map(map);
+  if (copy) {
+    files.set({...before,...after});
+    folders.set([...new Set([...dirs,...moved])]);
+    return;
+  }
+  if (Object.values(before).some(source => source.includes('require'))) {
+    try {
+      const { offerImportEdits } = await import('../editor/importEdits');
+      await offerImportEdits(before,after,map,get(pathStyle));
+    } catch {
+      if (!confirm('Could not check imports. Continue without updating require paths?')) return;
+    }
+  }
+  if (before !== get(files) || dirs !== get(folders)) return alert('Project changed. Retry the move.');
+  folders.set(moved);
+  tabs.update(open => open.map(map));
+  entryPoint.update(map);
+  files.set(after);
+  activeFile.update(map);
 }
 
 export function setActiveFile(name: string) {

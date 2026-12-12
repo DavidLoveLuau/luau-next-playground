@@ -6,13 +6,55 @@
   import ConfigPopover from '$lib/components/ConfigPopover.svelte';
   import EmbedPopover from '$lib/components/EmbedPopover.svelte';
   import CodeActions from '$lib/components/CodeActions.svelte';
-  import { files, activeFile, addFile, filePath, tabs, closeTab, validPath, setActiveFile, renameFile } from '$lib/stores/playground';
+  import { files, activeFile, addFile, filePath, tabs, reopenTab, closeTab, validPath, setActiveFile, renameFile } from '$lib/stores/playground';
   import { showBytecode, toggleBytecode } from '$lib/stores/settings';
   import { toggleTheme, themeMode } from '$lib/utils/theme';
   import { sharePlayground } from '$lib/utils/share';
   import { isEmbed, embedExpandId, embedHostReady, embedControls } from '$lib/stores/embed';
 
   let { filesOpen = $bindable(false) }: { filesOpen?: boolean } = $props();
+
+  import { copyText } from '../utils/clipboard';
+  let quick = $state<HTMLDialogElement>()!;
+  let query = $state('');
+  let index = $state(0);
+  let context = $state<{name:string;x:number;y:number}>();
+  const matches = $derived(Object.keys($files).filter(path => {
+    let pos = 0;
+    for (const c of query.toLowerCase()) {
+      pos = path.toLowerCase().indexOf(c,pos)+1;
+      if (!pos) return false;
+    }
+    return true;
+  }).sort((a,b) => a.length-b.length));
+
+  function shortcut(e:KeyboardEvent) {
+    if ($isEmbed) return;
+    if (e.key==='Escape') context=undefined;
+    if (!(e.ctrlKey || e.metaKey)) return;
+    if (e.code==='KeyP' && !e.shiftKey) {
+      e.preventDefault();
+      query='';
+      index=0;
+      quick.showModal();
+    }
+    if (e.code==='KeyT' && e.shiftKey) { e.preventDefault(); reopenTab(); }
+  }
+  function pick(name:string) {
+    if (name) setActiveFile(name);
+    quick.close();
+  }
+  function tabCommand(action:string,name:string) {
+    context=undefined;
+    if (action==='Close') closeTab(name);
+    if (action==='Close Others') $tabs.filter(t=>t!==name).forEach(closeTab);
+    if (action==='Close to the Right') $tabs.slice($tabs.indexOf(name)+1).forEach(closeTab);
+    if (action==='Close All') $tabs.forEach(closeTab);
+    if (action==='Reopen Closed Tab') reopenTab();
+    if (action==='Rename') startEditing(name);
+    if (action==='Copy Path') copyText(name);
+    if (action==='Reveal in Files') { setActiveFile(name); filesOpen=true; }
+  }
 
   let config = $state<ConfigPopover>();
   export function openFlags() {
@@ -70,6 +112,7 @@
   }
 
   function startEditing(fileName: string) {
+    if (fileName === LUAURC || fileName === GLOBALS_FILE) return;
     editingFileName = fileName;
     // Remove .luau extension for editing
     editValue = fileName.endsWith('.luau') ? fileName.slice(0, -5) : fileName;
@@ -91,6 +134,7 @@
   }
 
   function handleTabPointerDown(fileName: string, e: PointerEvent) {
+    if (e.button !== 0) return;
     // Start long press timer for editing
     longPressTimer = setTimeout(() => {
       startEditing(fileName);
@@ -125,6 +169,31 @@
   }
 </script>
 
+<svelte:window onkeydowncapture={shortcut} onpointerdown={e=>{ if (!(e.target as Element).closest('.tab-menu')) context=undefined; }} />
+<dialog bind:this={quick} aria-label="Quick open" class="mx-auto mt-[12vh] w-96 rounded-lg p-2 bg-(--bg-editor) text-(--text-primary) border border-(--border-color)">
+  <input placeholder="Find file…" class="w-full p-2 text-sm" bind:value={query} oninput={()=>index=0}
+    onkeydown={e=>{
+      if (e.key==='Enter') { e.preventDefault(); pick(matches[index]); }
+      if (e.key==='ArrowDown' || e.key==='ArrowUp') {
+        e.preventDefault();
+        index=Math.max(0,Math.min(matches.length-1,index+(e.key==='ArrowDown'?1:-1)));
+        quick.querySelectorAll('button')[index]?.scrollIntoView({block:'nearest'});
+      }
+    }}/>
+  <div class="max-h-72 overflow-auto">
+    {#each matches as path,i}
+      <button class="block text-left w-full p-1 text-sm hover:bg-(--bg-tertiary)" class:highlight={index===i} onclick={()=>pick(path)}>{path}</button>
+    {:else}<p>No files found</p>{/each}
+  </div>
+</dialog>
+{#if context}
+  {@const name = context.name}
+  <div class="tab-menu fixed z-[80] rounded-md p-1 bg-(--bg-editor) border border-(--border-color) text-(--text-primary)" style:left={context.x+'px'} style:top={context.y+'px'}>
+    {#each ['Close','Close Others','Close to the Right','Close All','Reopen Closed Tab','Rename','Copy Path','Reveal in Files'] as action}
+      <button class="block text-left w-full py-1 px-2 text-sm hover:bg-(--bg-tertiary)" onclick={()=>tabCommand(action,name)}>{action}</button>
+    {/each}
+  </div>
+{/if}
 <header class="relative flex items-end gap-1 px-2 pt-1.5 bg-(--bg-secondary) min-h-11" class:playground={!$isEmbed}>
   <!-- Bottom border line -->
   <div class="absolute bottom-0 left-0 right-0 h-px bg-(--border-color)"></div>
@@ -149,6 +218,12 @@
         role="button"
         tabindex="0"
         title={fileName}
+        onauxclick={e=>{if(e.button===1 && !$isEmbed) closeTab(fileName);}}
+        oncontextmenu={e=>{
+          if ($isEmbed || editingFileName) return;
+          e.preventDefault();
+          context={name:fileName,x:Math.max(0,Math.min(e.clientX,innerWidth-180)),y:Math.max(0,Math.min(e.clientY,innerHeight-250))};
+        }}
         aria-label="Switch to {fileName}"
         onclick={() => editingFileName !== fileName && setActiveFile(fileName)}
         onkeydown={(e) => {
@@ -194,7 +269,7 @@
             <span class="truncate max-w-24 text-xs text-(--text-secondary)">{fileName.slice(0, -shortName.length) || './'}</span>
           {/if}
         {/if}
-        {#if $tabs.length > 1 && !$isEmbed && editingFileName !== fileName}
+        {#if !$isEmbed && editingFileName !== fileName}
           <button
             class="opacity-0 group-hover:opacity-100 focus:opacity-100 hover:text-error-500 ml-1 p-1 -m-1 cursor-pointer"
             onclick={(e) => { e.stopPropagation(); closeTab(fileName); }}
@@ -240,14 +315,6 @@
           <span class="h-5 flex items-center"><Icon name="plus" size={16} /></span>
         {/if}
       </div>
-      {#if isCreatingFile && !newFileName && !Object.hasOwn($files, LUAURC)}
-        <button
-          class="shrink-0 px-2 text-sm text-(--accent) hover:underline"
-          title="Create .luaurc"
-          onmousedown={(e) => e.preventDefault()}
-          onclick={() => { newFileName = LUAURC; handleAddFile(); }}
-        >.luaurc</button>
-      {/if}
       {#if isCreatingFile && !newFileName && !Object.hasOwn($files, GLOBALS_FILE)}
         <button
           bind:this={globalButton}
@@ -309,6 +376,7 @@
 </header>
 
 <style>
+  .highlight { background: var(--bg-tertiary); }
   #files-toggle {
     position: sticky;
     left: 0;

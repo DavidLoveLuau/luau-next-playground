@@ -33,6 +33,7 @@ let editorView: EditorView | null = null;
 let onChangeCallback: ((content: string) => void) | null = null;
 
 // Track a separate EditorState per file so history is file-specific
+const scrollPositions = new Map<string,number>();
 const fileStates = new Map<string, EditorState>();
 let currentFile: string | null = null;
 
@@ -240,6 +241,7 @@ export function destroyEditor(): void {
   }
   onChangeCallback = null;
   fileStates.clear();
+  scrollPositions.clear();
   currentFile = null;
 }
 
@@ -270,6 +272,7 @@ export function switchFile(fileName: string, content: string): void {
 
   // Persist the current view state for the previously active file
   if (currentFile) {
+    scrollPositions.set(currentFile,editorView.scrollDOM.scrollTop);
     fileStates.set(currentFile, editorView.state);
   }
 
@@ -286,6 +289,7 @@ export function switchFile(fileName: string, content: string): void {
 
   // Swap the entire state (brings along its own history stack)
   editorView.setState(nextState);
+  editorView.scrollDOM.scrollTop = scrollPositions.get(fileName) ?? 0;
   updateCursor(nextState);
   currentFile = fileName;
 }

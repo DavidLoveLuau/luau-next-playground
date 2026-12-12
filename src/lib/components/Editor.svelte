@@ -37,7 +37,7 @@
   // React to active file changes
   $effect(() => {
     const file = $activeFile;
-    if (file && file !== currentFile && editorModule) {
+    if (file && !isLoading && editorModule && (file !== currentFile || editorModule.getEditorContent() !== $files[file])) {
       currentFile = file;
       const content = $files[file] || '';
       editorModule.switchFile(file, content);

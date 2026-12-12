@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { configTemplate, enabledRules, readConfig } from './luaurc.ts';
 
 test('root and nested aliases stay inside the project', () => {
-  assert.equal(readConfig(configTemplate, []).aliases.get('root'), '');
+  assert.equal(readConfig(configTemplate, []).aliases.size, 0);
   const config = readConfig('{"aliases":{"lib":"./src/a/../lib","Lib":"./","bad":"../","std":"./","lute":"./"}}', ['src/lib/x.luau']);
   assert.deepEqual([...config.aliases], [['lib', 'src/lib/']]);
   assert.equal(config.issues.length, 4);
