@@ -15,12 +15,13 @@ import { highlightSelectionMatches, searchKeymap } from '@codemirror/search';
 import { luauTextMate, initLuauTextMate } from './textmate';
 export { initLuauTextMate };
 import { darkTheme, lightTheme } from './themes';
+import { symbolCommands } from './symbolCommands';
 import { luauLspExtensions } from './lspExtensions';
 import { luauEnterKeymap, luauIndentation } from './luauBlocks';
 import { forceLinting, lintGutter } from '@codemirror/lint';
 import { EDITOR_FONT_SIZE, EDITOR_LINE_HEIGHT, EDITOR_PADDING_Y } from './metrics';
 import { themeMode } from '$lib/utils/theme';
-import { cursorLine, isRunning } from '$lib/stores/playground';
+import { cursorLine, cursorColumn, indentSpaces, isRunning } from '$lib/stores/playground';
 import { keybindings, type KeybindingMode } from '$lib/stores/settings';
 import { runCode, stopExecution } from '$lib/luau/wasm';
 import { get } from 'svelte/store';
@@ -93,7 +94,7 @@ function createExtensions(onChange: (content: string) => void): Extension[] {
     history(),
     drawSelection(),
     EditorState.allowMultipleSelections.of(true),
-    indentUnit.of('    '),
+    indentUnit.of(' '.repeat(indentSpaces)),
     indentOnInput(),
     bracketMatching(),
     closeBrackets(),
@@ -103,6 +104,7 @@ function createExtensions(onChange: (content: string) => void): Extension[] {
     highlightSelectionMatches(),
     lintGutter(),
     
+    symbolCommands,
     // Keymaps
     keymap.of([
       ...luauEnterKeymap,
@@ -157,9 +159,7 @@ function createExtensions(onChange: (content: string) => void): Extension[] {
       
       // Track cursor line changes for bytecode highlighting
       if (update.selectionSet || update.docChanged) {
-        const pos = update.state.selection.main.head;
-        const line = update.state.doc.lineAt(pos).number;
-        cursorLine.set(line);
+        updateCursor(update.state);
       }
     }),
   ];
@@ -191,6 +191,8 @@ export function createEditor(
     state,
     parent: container,
   });
+
+  updateCursor(state);
 
   // Subscribe to theme changes
   unsubscribeTheme = themeMode.subscribe(() => {
@@ -273,7 +275,7 @@ export function switchFile(fileName: string, content: string): void {
 
   let nextState = fileStates.get(fileName);
 
-  if (!nextState) {
+  if (!nextState || nextState.doc.toString() !== content) {
     // Create a fresh state for this file with its own history
     nextState = EditorState.create({
       doc: content,
@@ -284,7 +286,14 @@ export function switchFile(fileName: string, content: string): void {
 
   // Swap the entire state (brings along its own history stack)
   editorView.setState(nextState);
+  updateCursor(nextState);
   currentFile = fileName;
+}
+
+// Keep undo history for edits made to inactive project files by Rename Symbol.
+export function editCachedFile(file: string, source: string, changes: { from: number; to: number; insert: string }[]) {
+  const state = fileStates.get(file);
+  if (state && state.doc.toString() === source) fileStates.set(file, state.update({ changes }).state);
 }
 
 /**
@@ -316,4 +325,11 @@ export function refreshDiagnostics(): void {
   if (editorView) {
     forceLinting(editorView);
   }
+}
+
+function updateCursor(state: EditorState) {
+  const pos = state.selection.main.head;
+  const line = state.doc.lineAt(pos);
+  cursorLine.set(line.number);
+  cursorColumn.set(pos - line.from + 1);
 }

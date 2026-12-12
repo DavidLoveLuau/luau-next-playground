@@ -1255,7 +1255,7 @@ static std::vector<Luau::LintWarning::Code> parseSerializedLints(std::string_vie
     return lints;
 }
 
-static void ensureAnalysisInit() {
+static void ensureAnalysisInit(const char* definitions = "", std::ostringstream* errors = nullptr) {
     if (g_frontend) return;
     
     g_fileResolver = std::make_unique<PlaygroundFileResolver>();
@@ -1279,10 +1279,41 @@ static void ensureAnalysisInit() {
     
     // Register built-in types
     Luau::registerBuiltinGlobals(*g_frontend, g_frontend->globals, false);
-    Luau::freeze(g_frontend->globals.globalTypes);
-    
     Luau::registerBuiltinGlobals(*g_frontend, g_frontend->globalsForAutocomplete, true);
+
+    if (*definitions) {
+        auto& globals = g_frontend->globals;
+        auto& completion = g_frontend->globalsForAutocomplete;
+        const char* name = "globals.d.luau";
+        auto result = g_frontend->loadDefinitionFile(globals, globals.globalScope, definitions, name, false);
+        if (result.success) {
+            g_frontend->loadDefinitionFile(completion, completion.globalScope, definitions, name, false, true);
+        } else {
+            bool first = true;
+            auto report = [&](const Luau::TypeError& error) {
+                if (!first) *errors << ",";
+                first = false;
+                diagnostic::pushTypeErrorDiagnostic(*errors, error);
+            };
+            for (const auto& error : result.parseResult.errors)
+                report(Luau::TypeError(error.getLocation(), name, Luau::SyntaxError{error.what()}));
+            if (result.module)
+                for (const auto& error : result.module->errors)
+                    report(error);
+        }
+    }
+    Luau::freeze(g_frontend->globals.globalTypes);
     Luau::freeze(g_frontend->globalsForAutocomplete.globalTypes);
+}
+
+// Definitions persist in the global arenas even after Frontend::clear().
+EXPORT const char* luau_set_definitions(const char* source) {
+    g_frontend.reset();
+    std::ostringstream errors;
+    errors << "[";
+    ensureAnalysisInit(source, &errors);
+    errors << "]";
+    return setResult(errors.str());
 }
 
 /**
@@ -1649,4 +1680,10 @@ EXPORT const char* luau_get_lints() {
 
     json << "]}";
     return setResult(json.str());
+}
+
+#include "Symbols.h"
+
+EXPORT const char* luau_symbols(const char* code) {
+    return setResult(symbols::collect(code));
 }

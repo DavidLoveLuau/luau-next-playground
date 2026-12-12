@@ -1,3 +1,4 @@
+import { GLOBALS_FILE } from './definitions';
 import createLuauModule from './luau-module.js';
 import { luteLibraries } from './lute/libraries';
 import type { FFlagCatalog } from '../stores/fflags';
@@ -6,6 +7,7 @@ import type {
   LuauWasmModule, ExecuteResult, DiagnosticsResult, AutocompleteResult, HoverResult, LuauLint, CreateLuauModule,
 } from './types';
 
+export type SymbolRecord = [line: number, byteColumn: number, name: string, key: string, declaration: number];
 type Sources = Record<string, string>;
 type Initialization = {
   module: WebAssembly.Module;
@@ -18,9 +20,10 @@ type Initialization = {
 export type WorkerRequest =
   | { type: 'init'; config: Initialization }
   | { type: 'execute'; code: string; input: string; interactive: boolean; fileName: string; sources: Sources }
-  | { type: 'getDiagnostics'; code: string; sources: Sources }
+  | { type: 'getDiagnostics'; definitionsOnly: boolean; code: string; sources: Sources }
   | { type: 'autocomplete'; code: string; line: number; col: number; sources: Sources }
   | { type: 'hover'; code: string; line: number; col: number; sources: Sources }
+  | { type: 'symbols'; documents: Sources }
   | { type: 'getModules'; sources: Sources }
   | { type: 'getBytecode'; code: string; optimizationLevel: number; debugLevel: number; outputFormat: number; showRemarks: boolean };
 
@@ -33,11 +36,13 @@ export type WorkerResponse =
   | { type: 'getDiagnostics'; result: DiagnosticsResult; elapsed: number }
   | { type: 'autocomplete'; result: AutocompleteResult }
   | { type: 'hover'; result: HoverResult }
+  | { type: 'symbols'; result: Record<string, SymbolRecord[]> }
   | { type: 'getModules'; result: { modules: string[] } }
   | { type: 'getBytecode'; result: { success: boolean; bytecode: string; error?: string } }
   | { type: 'error'; error: string };
 
 let wasm: LuauWasmModule;
+let definitionErrors: DiagnosticsResult['diagnostics'] = [];
 let analysisSources: Sources = {};
 const encoder = new TextEncoder();
 let replyToStdin: ((line: string | null) => void) | undefined;
@@ -69,21 +74,26 @@ function syncSources(sources: Sources) {
   if (entries.length === Object.keys(analysisSources).length &&
       entries.every(([name, source]) => analysisSources[name] === source)) return;
 
+  if (sources[GLOBALS_FILE] !== analysisSources[GLOBALS_FILE]) {
+    definitionErrors = JSON.parse(wasm.ccall('luau_set_definitions', 'string', ['string'], [sources[GLOBALS_FILE] ?? '']));
+  }
   wasm.ccall('luau_clear_sources', null, [], []);
   for (const [name, content] of entries) {
+    if (name === GLOBALS_FILE) continue;
     wasm.ccall('luau_set_source', null, ['string', 'string'], [name, content]);
   }
   analysisSources = sources;
 }
 
 async function handle(request: Exclude<WorkerRequest, { type: 'init' }>, requestId: number): Promise<WorkerResponse> {
+  const start = performance.now();
   if ('sources' in request && request.type !== 'execute') syncSources(request.sources);
 
-  const start = performance.now();
   switch (request.type) {
     case 'execute': {
       wasm.ccall('luau_clear_modules', null, [], []);
       for (const [name, content] of Object.entries(request.sources)) {
+        if (name === GLOBALS_FILE) continue;
         wasm.ccall('luau_add_module', null, ['string', 'string'], [name, content]);
       }
       const input = encoder.encode(request.input);
@@ -107,8 +117,11 @@ async function handle(request: Exclude<WorkerRequest, { type: 'init' }>, request
       }
     }
     case 'getDiagnostics': {
-      const result = wasm.ccall('luau_get_diagnostics', 'string', ['string'], [request.code]);
-      return { type: request.type, result: JSON.parse(result), elapsed: performance.now() - start };
+      const result: DiagnosticsResult = request.definitionsOnly
+        ? { diagnostics: definitionErrors }
+        : JSON.parse(wasm.ccall('luau_get_diagnostics', 'string', ['string'], [request.code]));
+      if (!request.definitionsOnly) result.diagnostics.unshift(...definitionErrors);
+      return { type: request.type, result, elapsed: performance.now() - start };
     }
     case 'autocomplete': {
       const result = wasm.ccall('luau_autocomplete', 'string', ['string', 'number', 'number'],
@@ -119,6 +132,11 @@ async function handle(request: Exclude<WorkerRequest, { type: 'init' }>, request
       const result = wasm.ccall('luau_hover', 'string', ['string', 'number', 'number'],
         [request.code, request.line, request.col]);
       return { type: request.type, result: JSON.parse(result) };
+    }
+    case 'symbols': {
+      const result = Object.fromEntries(Object.entries(request.documents).map(([file, source]) =>
+        [file, JSON.parse(wasm.ccall('luau_symbols', 'string', ['string'], [source]))]));
+      return { type: 'symbols', result };
     }
     case 'getModules': {
       const result = wasm.ccall('luau_get_modules', 'string', [], []);

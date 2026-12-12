@@ -17,7 +17,24 @@ import copy from '@phosphor-icons/core/assets/bold/copy-bold.svg?raw';
 import expand from '@phosphor-icons/core/assets/bold/caret-up-down-bold.svg?raw';
 import collapse from '@phosphor-icons/core/assets/bold/arrows-in-line-vertical-bold.svg?raw';
 
+import cube from '@phosphor-icons/core/assets/regular/cube.svg?raw';
+import terminal from '@phosphor-icons/core/assets/regular/terminal-window.svg?raw';
+import input from '@phosphor-icons/core/assets/regular/arrow-elbow-down-right.svg?raw';
+
+import warning from '@phosphor-icons/core/assets/regular/warning-circle.svg?raw';
+import chart from '@phosphor-icons/core/assets/regular/chart-bar.svg?raw';
+import trash from '@phosphor-icons/core/assets/regular/trash.svg?raw';
+import copies from '@phosphor-icons/core/assets/regular/copy.svg?raw';
+
+import branch from '@phosphor-icons/core/assets/regular/git-branch.svg?raw';
+import sliders from '@phosphor-icons/core/assets/regular/sliders-horizontal.svg?raw';
+
 export const icons = {
+  branch, sliders,
+  warning, chart, trash, copies,
+  cube,
+  terminal,
+  input,
   play,
   stop,
   x,

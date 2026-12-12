@@ -1,3 +1,5 @@
+import { testSymbols } from './test-symbols.mjs';
+import { testFlagSuggestions } from './test-flag-suggestions.mjs';
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright-core';
 import { preview } from 'vite';
@@ -35,11 +37,13 @@ try {
     const experimental = page.getByRole('checkbox', { name: 'Experimental only' });
     const reset = page.getByRole('button', { name: 'Reset to defaults' });
     const bytecode = page.locator('.bytecode-view');
-    const output = page.getByRole('button', { name: 'Collapse output panel' }).locator('../..');
+    const output = page.getByRole('region', { name: 'Results' });
     const storageKey = 'luau-next-design-fflags';
 
     async function edit(source) {
-      await editor.fill(source);
+      await editor.focus();
+      await editor.press('Control+a');
+      await page.keyboard.insertText(source);
     }
 
     async function openFlags(search = 'LuauNamedTypePacks') {
@@ -57,6 +61,9 @@ try {
       await bytecode.getByText(enabled ? /GETIMPORT/ : 'Compilation Error:').first().waitFor();
     }
 
+    await page.getByLabel('Open FFlags').click();
+    await page.getByRole('searchbox', { name: 'Search flags' }).waitFor();
+    await page.keyboard.press('Escape');
     await edit([
       'type Pack<T...> = (T...) -> ()',
       'local callback: Pack<(name: string, count: number)> = function(name, count)',
@@ -67,6 +74,36 @@ try {
     ].join('\n'));
     await page.getByTitle('Toggle bytecode view').click();
     await verifyFlag(false);
+
+    const resizeBytecode = page.getByLabel('Resize Bytecode');
+    const bytecodePanel = page.locator('.bytecode-panel');
+    const inputPanel = page.locator('.input-panel');
+    const desktop = page.viewportSize();
+    for (const mobile of [false, true]) {
+      await page.setViewportSize(mobile ? { width: 390, height: 844 } : desktop);
+      const axis = mobile ? 'height' : 'width';
+      const size = async locator => (await locator.boundingBox())[axis];
+      const initial = await size(bytecodePanel);
+      const inputSize = await size(inputPanel);
+      const grip = await resizeBytecode.boundingBox();
+      const x = grip.x + grip.width / 2;
+      const y = grip.y + grip.height / 2;
+      await page.mouse.move(x, y);
+      await page.mouse.down();
+      await page.mouse.move(x + (mobile ? 0 : 50), y + (mobile ? 50 : 0), { steps: 4 });
+      await page.mouse.up();
+      assert.ok(Math.abs(await size(bytecodePanel) - initial + 50) < 1);
+      await resizeBytecode.press(mobile ? 'ArrowUp' : 'ArrowLeft');
+      const adjusted = await size(bytecodePanel);
+      assert.ok(Math.abs(adjusted - initial + 26) < 1);
+      assert.equal(await size(inputPanel), inputSize);
+      await page.getByTitle('Close bytecode view').click();
+      await page.getByTitle('Toggle bytecode view').click();
+      assert.equal(await size(bytecodePanel), adjusted);
+      assert.ok(await size(page.locator('.cm-editor')) > 0);
+    }
+    await page.setViewportSize(desktop);
+    console.log('PASS: independent Bytecode drag, keyboard resize and reopening on both axes');
 
     await openFlags('does-not-exist');
     await page.getByText('No matching flags.').waitFor();
@@ -105,23 +142,57 @@ try {
     await edit('return { message = "editor module loaded" }');
     await page.getByRole('button', { name: 'Switch to main.luau' }).click();
     await edit('local helper = require("./helper")\nprint(helper.message)');
+    await page.getByText('Ln 2, Col 22', { exact: true }).waitFor();
     await run.click();
-    await output.getByText('editor module loaded', { exact: true }).waitFor();
+    await output.getByText('editor module loaded', { exact: true }).waitFor().catch(async e => { throw Error(await output.innerText(), { cause: e }); });
     await check.click();
     await output.getByText('✓ No type errors found', { exact: true }).waitFor();
 
-    await page.getByRole('button', { name: 'Try example' }).click();
+    const inputExample = [
+      '--!strict',
+      'local io = require("@std/io")',
+      'local fs = require("@std/fs")',
+      '',
+      'local name = io.input("Name: ")',
+      'local city = io.input("City: ")',
+      'assert(name ~= "" and city ~= "", "Enter a name and a city in Input")',
+      '',
+      'fs.writeStringToFile("greeting.txt", `{name} lives in {city}.`)',
+      'print(fs.readFileToString("greeting.txt"))',
+    ].join('\n');
+    await edit(inputExample);
     const input = page.getByRole('textbox', { name: 'Input', exact: true });
+    await input.fill('Ada\nLondon');
     assert.equal(await input.inputValue(), 'Ada\nLondon');
     await run.click();
     await output.getByText('Ada lives in London.', { exact: true }).waitFor();
+    const panelButton = name => output.getByRole('button', { name, exact: true });
+    await panelButton('Performance').click();
+    await output.getByText(/Execution time: [0-9]/).waitFor();
     await check.click();
     await output.getByText('✓ No type errors found', { exact: true }).waitFor();
+    await panelButton('Problems').click();
+    await output.getByText('No problems found').waitFor();
+    await page.evaluate(() => Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText: async text => { window.copiedPanel = text; } },
+    }));
+    await panelButton('Copy panel').click();
+    await output.getByText('Copied').waitFor({state: 'attached'});
+    assert.equal(await page.evaluate(() => window.copiedPanel), 'No problems found');
+    await page.evaluate(() => { delete navigator.clipboard; delete window.copiedPanel; });
+    await panelButton('Clear output').click();
+    await output.getByText('Run or check code to see problems.').waitFor();
     await input.fill('Анна\nМосква');
+    await page.getByRole('button', { name: 'Input', exact: true, expanded: true }).click();
+    await input.waitFor({ state: 'hidden' });
+    await page.getByRole('button', { name: 'Input', exact: true, expanded: false }).click();
+    assert.equal(await input.inputValue(), 'Анна\nМосква');
     await editor.press('Control+Enter');
     await output.getByText('Анна lives in Москва.', { exact: true }).waitFor();
 
     await input.fill('');
+    await page.getByRole('button', { name: 'Input', exact: true, expanded: true }).click();
     await run.click();
     const line = page.getByRole('textbox', { name: 'Input line', exact: true });
     await line.waitFor();
@@ -191,6 +262,8 @@ try {
     await check.click();
     await output.getByText(/TypeError: .*string.*boolean/).first().waitFor()
       .catch(async (error) => { throw new Error(await output.innerText(), { cause: error }); });
+    await panelButton('Problems').click();
+    await output.getByText(/TypeError: .*string.*boolean/).first().waitFor();
     await edit('require("@std/net")');
     await run.click();
     await output.getByText(/error requiring module "@std\/net"/).first().waitFor();
@@ -288,6 +361,46 @@ try {
     }
     console.log('PASS: other language-flag examples run and type-check, with contextual syntax completions');
 
+    await page.goto(url + '?globals');
+    await page.getByRole('button', { name: 'Add new file' }).click();
+    await page.getByRole('button', { name: 'Global types' }).click();
+    const globals = page.getByRole('button', { name: 'Switch to globals.d.luau' });
+    const main = page.getByRole('button', { name: 'Switch to main.luau' });
+    await edit('export type Box<T> = { value: T }');
+    await run.click();
+    await output.getByText('Type checking globals.d.luau...').waitFor();
+    await main.click();
+    await edit('local x: Bo');
+    await editor.press('Control+Space');
+    await page.getByRole('option', { name: /^Box/ }).first().waitFor();
+    await editor.press('Escape');
+    await edit('--!strict\nlocal x: Box<number> = { value = 42 }\nprint(x.value)');
+    await check.click();
+    await output.getByText('✓ No type errors found', { exact: true }).waitFor();
+    await page.evaluate(() => {
+      navigator.clipboard.writeText = async (text) => { window.sharedUrl = text; };
+    });
+    await page.getByTitle('Share playground').click();
+    await page.waitForFunction(() => window.sharedUrl);
+    const sharedUrl = await page.evaluate(() => window.sharedUrl);
+    await page.goto('about:blank');
+    await page.goto(sharedUrl);
+    await globals.waitFor();
+    await check.click();
+    await output.getByText('✓ No type errors found', { exact: true }).waitFor();
+    await globals.click();
+    await edit('export type Box<T> = Missing');
+    await main.click();
+    await check.click();
+    await output.getByText(/globals.d.luau.*Unknown type 'Missing'/).first().waitFor();
+    await globals.getByLabel('Close tab').click();
+    await check.click();
+    await output.getByText(/Unknown type 'Box'/).first().waitFor();
+    assert.equal(await output.getByText(/Unknown type 'Missing'/).count(), 0);
+    console.log('PASS: global definitions, completion, Share, diagnostics and removal');
+
+    await testSymbols(page, url);
+    await testFlagSuggestions(page, url);
     assert.deepEqual(pageErrors, []);
     assert.deepEqual(externalRequests.filter((request) => request.includes('clientsettingscdn')), []);
     console.log('PASS: stale execution cancelled; static deployment under a nested URL works without remote flags');

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { GLOBALS_FILE } from '$lib/luau/definitions';
   import Button from '$lib/components/Button.svelte';
   import { Icon, type IconName } from '$lib/icons';
   import ConfigPopover from '$lib/components/ConfigPopover.svelte';
@@ -10,6 +11,12 @@
   import { sharePlayground } from '$lib/utils/share';
   import { isEmbed, embedExpandId, embedHostReady, embedControls } from '$lib/stores/embed';
 
+  let config = $state<ConfigPopover>();
+  export function openFlags() {
+    config?.openFlags();
+  }
+
+  let globalButton = $state<HTMLButtonElement>();
   let newFileName = $state('');
   let isCreatingFile = $state(false);
   let editingFileName = $state<string | null>(null);
@@ -27,7 +34,8 @@
     const trimmed = newFileName.trim();
     if (trimmed) {
       const name = trimmed.endsWith('.luau') ? trimmed : `${trimmed}.luau`;
-      addFile(name, '-- New file\n');
+      if (Object.hasOwn($files, name)) setActiveFile(name);
+      else addFile(name, name === GLOBALS_FILE ? '-- Use export type to share types across files.\n' : '-- New file\n');
     }
     newFileName = '';
     isCreatingFile = false;
@@ -94,15 +102,16 @@
   }
 </script>
 
-<header class="relative flex items-end gap-1 px-2 pt-1.5 pb-0 bg-(--bg-secondary) min-h-11">
+<header class="relative flex items-end gap-1 px-2 pt-1.5 bg-(--bg-secondary) min-h-11" class:playground={!$isEmbed}>
   <!-- Bottom border line -->
   <div class="absolute bottom-0 left-0 right-0 h-px bg-(--border-color)"></div>
   
   <!-- File tabs - scrollable on mobile -->
-  <div class="flex items-end gap-0.5 flex-1 overflow-x-auto overflow-y-hidden scrollbar-hide">
+  <div class="tabs flex items-end gap-0.5 flex-1 overflow-x-auto overflow-y-hidden scrollbar-hide">
     {#each Object.keys($files) as fileName}
       <div
-        class="group relative flex items-center gap-1 px-2 sm:px-3 py-1.5 text-sm leading-5 rounded-t-md transition-colors cursor-pointer shrink-0 select-none border-t border-x
+        class:current={$activeFile === fileName}
+        class="file group relative flex items-center gap-1 px-2 sm:px-3 py-1.5 text-sm leading-5 rounded-t-md transition-colors cursor-pointer shrink-0 select-none border-t border-x
           {$activeFile === fileName 
             ? 'bg-(--bg-editor) text-(--text-primary) border-(--border-color) z-10 -mb-px' 
             : 'text-(--text-secondary) hover:bg-(--bg-tertiary) border-transparent -mb-px'}"
@@ -133,6 +142,9 @@
             onclick={(e) => e.stopPropagation()}
           />
         {:else}
+          {#if !$isEmbed}
+            <Icon name="cube" size={17} class="text-(--accent)" />
+          {/if}
           <span class="truncate max-w-20 sm:max-w-30">{fileName}</span>
         {/if}
         {#if Object.keys($files).length > 1 && !$isEmbed && editingFileName !== fileName}
@@ -150,10 +162,10 @@
     <!-- Add file tab (hidden in embed mode) -->
     {#if !$isEmbed}
       <div
-        class="group relative flex items-center justify-center gap-1 px-2 sm:px-3 py-1.5 text-sm leading-5 rounded-t-md transition-colors cursor-pointer shrink-0 border-t border-x
+        class="group relative flex items-center justify-center text-sm leading-5 transition-colors cursor-pointer shrink-0
           {isCreatingFile 
-            ? 'bg-(--bg-editor) text-(--text-primary) border-(--border-color) z-10 -mb-px' 
-            : 'text-(--text-secondary) hover:bg-(--bg-tertiary) border-transparent -mb-px'}"
+            ? 'px-2 sm:px-3 py-1 rounded-t-md border-t border-x bg-(--bg-editor) text-(--text-primary) border-(--border-color) z-10 -mb-px'
+            : 'mx-1.5 size-6 rounded-md text-(--text-secondary) hover:bg-(--bg-tertiary)'}"
         role="button"
         tabindex="0"
         aria-label="Add new file"
@@ -167,7 +179,7 @@
             placeholder="filename"
             bind:value={newFileName}
             use:focusInput
-            onblur={handleAddFile}
+            onblur={(e) => { if (!globalButton || e.relatedTarget !== globalButton) handleAddFile(); }}
             onkeydown={(e) => {
               if (e.key === 'Enter') {
                 e.preventDefault();
@@ -181,13 +193,28 @@
           <span class="h-5 flex items-center"><Icon name="plus" size={16} /></span>
         {/if}
       </div>
+      {#if isCreatingFile && !newFileName && !Object.hasOwn($files, GLOBALS_FILE)}
+        <button
+          bind:this={globalButton}
+          class="shrink-0 px-2 text-sm text-(--accent) hover:underline"
+          title="Create globals.d.luau"
+          onmousedown={(e) => e.preventDefault()}
+          onblur={handleAddFile}
+          onclick={() => { newFileName = GLOBALS_FILE; handleAddFile(); }}
+        >Global types</button>
+      {/if}
     {/if}
   </div>
 
   <!-- Actions - responsive sizing -->
-  <div class="flex items-center gap-0.5 sm:gap-1 shrink-0 mb-1">
+  <div class="actions flex items-center gap-0.5 sm:gap-1 shrink-0 mb-1">
     {#if !$isEmbed}
-      <ConfigPopover />
+      <div class="mr-auto hidden md:flex items-center gap-3">
+        <img src="./favicon.svg" alt="" width="28" height="28" />
+        <strong class="text-base tracking-tight">Luau-Next</strong>
+        <span class="hidden lg:inline text-sm text-(--text-secondary)">Playground</span>
+      </div>
+      <ConfigPopover bind:this={config} />
       <Button size="sm" variant="ghost" onclick={toggleTheme} class="w-8 sm:w-9 px-0" title="Toggle theme">
         <Icon name={getThemeIcon($themeMode)} size={16} />
       </Button>
@@ -213,6 +240,9 @@
       </Button>
       <EmbedPopover />
     {/if}
+    {#if !$isEmbed}
+      <span class="mx-1 sm:mx-2 h-5 border-l border-(--border-color)"></span>
+    {/if}
     <CodeActions
       showCopy={$isEmbed}
       showOpen={$isEmbed}
@@ -224,6 +254,51 @@
 </header>
 
 <style>
+  .playground {
+    flex-direction: column-reverse;
+    align-items: stretch;
+    flex-shrink: 0;
+    padding: 0;
+    gap: 0;
+  }
+
+  .playground .actions {
+    background: var(--bg-editor);
+    border-bottom: 1px solid var(--border-color);
+    margin: 0;
+    padding: 0 10px;
+    height: var(--toolbar-height);
+  }
+
+  .playground .tabs {
+    flex: none;
+    height: var(--tabs-height);
+    align-items: center;
+    gap: 0;
+  }
+
+  .playground .file {
+    height: 100%;
+    margin: 0;
+    gap: 6px;
+    padding: 0 12px;
+    border-radius: 0;
+    border-width: 0 1px 0 0;
+    border-color: var(--border-color);
+  }
+
+  .playground .file.current {
+    box-shadow: inset 0 2px var(--accent);
+    font-weight: 500;
+  }
+
+  @media (max-width: 767px) {
+    .playground .actions {
+      padding: 0 6px;
+      justify-content: center;
+    }
+  }
+
   /* Hide scrollbar but allow scrolling */
   .scrollbar-hide {
     -ms-overflow-style: none;

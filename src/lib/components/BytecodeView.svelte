@@ -425,9 +425,9 @@
 </script>
 
 {#if $showBytecode}
-  <div class="flex flex-col h-full border-t sm:border-t-0 sm:border-l border-(--border-color) bg-(--bg-editor)">
+  <div class="flex flex-col h-full overflow-hidden border-t md:border-t-0 md:border-l border-(--border-color) bg-(--bg-editor)">
     <!-- Header -->
-    <div class="flex items-center justify-between px-3 py-2 border-b border-(--border-color) bg-(--bg-secondary) shrink-0">
+    <div class="flex items-center justify-between px-3 h-(--tabs-height) border-b border-(--border-color) bg-(--bg-secondary) shrink-0">
       <div class="flex items-center gap-2">
         <span class="text-sm font-medium text-(--text-primary)">{getFormatLabel(outputFormat)}</span>
         {#if isLoading}

@@ -1,10 +1,41 @@
 <script lang="ts">
-  import { output, isRunning, clearOutput, executionTime } from '$lib/stores/playground';
+  import { output, files, isRunning, clearOutput, lastAction, executionTime } from '$lib/stores/playground';
+  import { navigateTo, utf16Column } from '$lib/editor/navigation';
   import { isEmbed } from '$lib/stores/embed';
-  import Button from '$lib/components/Button.svelte';
+  const tabs = [
+    { name: 'Output', icon: 'terminal' },
+    { name: 'Problems', icon: 'warning' },
+    { name: 'Performance', icon: 'chart' },
+  ] as const;
+  let active = $state<string>('Output');
+  let content = $state<HTMLDivElement>();
+  let copyMessage = $state('');
+  const problems = $derived($output.filter(line => line.type !== 'log'));
+
+  $effect(() => {
+    if ($isRunning) {
+      active = 'Output';
+      copyMessage = '';
+    }
+  });
+
+  async function copyPanel() {
+    if (!content) return;
+    try {
+      await navigator.clipboard.writeText(content.innerText);
+      copyMessage = 'Copied';
+    } catch {
+      copyMessage = 'Copy failed';
+    }
+  }
   import { Icon } from '$lib/icons';
-  import { formatTime, isStackTraceLine, formatStackLine } from '$lib/utils/output';
+  import { formatTime, isStackTraceLine, formatStackLine, problemLocation, type OutputLine } from '$lib/utils/output';
   import ObjectView from './ObjectView.svelte';
+
+  function goToProblem({ file, line, byteColumn }: NonNullable<OutputLine['location']>) {
+    const sourceLine = $files[file].split('\n')[line - 1] ?? '';
+    navigateTo(file, line, utf16Column(sourceLine, byteColumn) + 1);
+  }
 
   // In embed mode: collapsed by default, smaller when expanded
   // In normal mode: expanded by default
@@ -55,9 +86,10 @@
 
 {#if shouldShow}
 <div 
-  class="relative flex flex-col border-t border-(--border-color) bg-(--bg-secondary)"
+  role="region" aria-label="Results"
+  class="relative shrink-0 flex flex-col border-t border-(--border-color) bg-(--bg-editor)"
   class:transitioning={!isResizing}
-  style="height: {isExpanded ? `${outputHeight}px` : '32px'}"
+  style="container-type: inline-size; height: {isExpanded ? `${outputHeight}px` : 'var(--results-bar-height)'}"
 >
   {#if isExpanded}
     <!-- svelte-ignore a11y_no_static_element_interactions -->
@@ -68,48 +100,61 @@
     ></div>
   {/if}
   
-  <!-- Header -->
-  <div class="flex items-center justify-between px-2 sm:px-3 py-1.5 border-b border-(--border-color) bg-(--bg-tertiary) shrink-0">
-    <button 
-      class="flex items-center gap-2 text-sm font-medium text-(--text-secondary) hover:text-(--text-primary) transition-colors"
-      onclick={() => isExpanded = !isExpanded}
+  <div class="panel-bar">
+    <button
       aria-label={isExpanded ? 'Collapse output panel' : 'Expand output panel'}
       aria-expanded={isExpanded}
+      onclick={() => { isExpanded = !isExpanded; copyMessage = ''; }}
     >
-      <span 
-        class="transition-transform duration-200" 
-        style="transform: rotate({isExpanded ? 90 : 0}deg)"
-      >
-        <Icon name="chevronRight" size={16} />
-      </span>
-      <span>Output</span>
-      {#if $isRunning}
-        <span class="animate-pulse text-(--accent)">●</span>
-      {:else if $executionTime !== null}
-        <span class="text-xs text-(--text-muted) font-mono">
-          {formatTime($executionTime)}
-        </span>
-      {/if}
-      {#if !isExpanded && $output.length > 0}
-        <span class="text-xs text-(--text-muted)">
-          ({$output.length} line{$output.length !== 1 ? 's' : ''})
-        </span>
-      {/if}
+      <Icon name="chevronRight" size={15} class={isExpanded ? 'rotate-90' : ''} />
     </button>
-    <!-- Always render button container to prevent layout shift, but hide when not needed -->
-    <div class="-my-1">
-      {#if isExpanded && $output.length > 0}
-        <Button size="none" variant="ghost" onclick={clearOutput} class="h-7 px-2 text-xs" title="Clear output">
-          Clear
-        </Button>
-      {/if}
-    </div>
+    {#each tabs as tab}
+      <button class="panel-tab" class:selected={active === tab.name && isExpanded}
+        aria-pressed={active === tab.name && isExpanded}
+        title={active === tab.name && isExpanded ? 'Collapse output panel' : tab.name}
+        onclick={() => {
+          isExpanded = active !== tab.name || !isExpanded;
+          active = tab.name;
+          copyMessage = '';
+        }}>
+        <Icon name={tab.icon} size={18} />
+        {tab.name}
+      </button>
+    {/each}
+    <span class="ml-auto text-xs" role="status">{copyMessage}</span>
+    <button aria-label="Copy panel" title="Copy panel" disabled={!isExpanded || !$output.length}
+      onclick={copyPanel} onmouseleave={() => copyMessage = ''}><Icon name="copies" size={18} /></button>
+    <button aria-label="Clear output" title="Clear output" disabled={!$output.length || $isRunning}
+      onclick={() => { clearOutput(); copyMessage = ''; }}><Icon name="trash" size={18} /></button>
   </div>
 
   <!-- Content -->
   {#if isExpanded}
-    <div class="flex-1 overflow-auto p-1 py-0 sm:p-2 sm:py-1 lg:p-3 lg:py-2 font-mono text-xs sm:text-sm min-h-0">
-      {#if $output.length === 0}
+    <div bind:this={content} class="flex-1 overflow-auto p-3 lg:px-5 font-mono text-xs sm:text-sm min-h-0">
+      {#if active === 'Performance'}
+        {#if $executionTime !== null}
+          {$lastAction === 'Check' ? 'Type checking' : 'Execution'} time: {formatTime($executionTime)}
+        {:else}
+          {$isRunning ? 'Measuring…' : 'Run or check code to see timings.'}
+        {/if}
+      {:else if active === 'Problems'}
+        {#each problems as line}
+          {@const target = problemLocation(line, $files)}
+          <div class="break-words whitespace-pre-wrap" class:text-error-500={line.type === 'error'} class:text-warning-500={line.type === 'warn'}>
+            {#if target}
+              <button
+                class="block w-full text-left whitespace-pre-wrap hover:underline"
+                title={`Go to ${target.file}:${target.line}`}
+                onclick={() => goToProblem(target)}
+              >{line.text}</button>
+            {:else}
+              {line.text}
+            {/if}
+          </div>
+        {:else}
+          {$isRunning ? 'Processing…' : $executionTime !== null ? 'No problems found' : 'Run or check code to see problems.'}
+        {/each}
+      {:else if $output.length === 0}
         <span class="text-(--text-muted) italic">
           Run your code to see output here...
         </span>
@@ -142,6 +187,37 @@
 {/if}
 
 <style>
+  [role="region"] { --results-bar-height: 38px; }
+
+  .panel-bar {
+    display: flex;
+    align-items: center;
+    flex: 0 0 var(--results-bar-height);
+    padding: 0 14px 0 6px;
+    gap: 4px;
+    background: var(--bg-secondary);
+    color: var(--text-secondary);
+    border-bottom: 1px solid var(--border-color);
+  }
+  .panel-bar button {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    height: 100%;
+    padding: 0 6px;
+    font-size: 13px;
+    font-weight: 500;
+  }
+  .panel-tab { margin-right: 13px; }
+  .panel-bar button:hover:enabled, .selected :global(svg) { color: var(--accent); }
+  .selected { color: var(--text-primary); box-shadow: inset 0 -2px var(--accent); }
+  @container (max-width: 470px) {
+    .panel-bar { padding: 0 4px; gap: 0; }
+    .panel-tab { margin: 0; }
+    .panel-tab :global(svg), .panel-bar span { display: none; }
+    .panel-bar button { padding: 0 4px; font-size: 12px; }
+    .panel-bar button[aria-label="Copy panel"] { margin-left: auto; }
+  }
   .transitioning {
     transition: height 200ms ease;
   }

@@ -75,6 +75,8 @@ export interface LuauWasmModule {
   ccall(name: 'luau_add_library', returnType: null, argTypes: ['string', 'string'], args: [string, string]): void;
   ccall(name: 'luau_clear_modules', returnType: null, argTypes: [], args: []): void;
   ccall(name: 'luau_get_modules', returnType: 'string', argTypes: [], args: []): string;
+  ccall(name: 'luau_symbols', returnType: 'string', argTypes: ['string'], args: [string]): string;
+  ccall(name: 'luau_set_definitions', returnType: 'string', argTypes: ['string'], args: [string]): string;
   ccall(name: 'luau_set_source', returnType: null, argTypes: ['string', 'string'], args: [string, string]): void;
   ccall(name: 'luau_clear_sources', returnType: null, argTypes: [], args: []): void;
   

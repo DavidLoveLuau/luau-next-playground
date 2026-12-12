@@ -1,7 +1,8 @@
+import { GLOBALS_FILE } from './definitions';
 // This module and settings.ts share the existing lint catalog promise.
 import { get, writable } from 'svelte/store';
 import {
-  activeFile, appendOutput, clearOutput, getActiveFileContent, getAllFiles, scriptInput, setExecutionTime, setRunning,
+  activeFile, appendOutput, clearOutput, getActiveFileContent, getAllFiles, scriptInput, lastAction, setExecutionTime, setRunning,
 } from '$lib/stores/playground';
 import { settings, type PlaygroundSettings } from '$lib/stores/settings';
 import { fflagCatalog, serializedFFlags } from '$lib/stores/fflags';
@@ -193,9 +194,12 @@ export function stopExecution() {
   appendOutput({ type: 'warn', text: STOPPED });
 }
 
-async function readDiagnostics(code: string) {
-  const response = await request('analysis', { type: 'getDiagnostics', code, sources: getAllFiles() });
-  const diagnostics = response.result.diagnostics.filter((diag) => !diag.moduleName || diag.moduleName === 'main');
+async function readDiagnostics(code: string, includeGlobals = false) {
+  const definitionsOnly = get(activeFile) === GLOBALS_FILE;
+  const response = await request('analysis', { type: 'getDiagnostics', definitionsOnly, code, sources: getAllFiles() });
+  const diagnostics = response.result.diagnostics.filter((diag) => diag.moduleName === GLOBALS_FILE
+    ? definitionsOnly || includeGlobals
+    : !diag.moduleName || diag.moduleName === 'main');
   return { diagnostics, elapsed: response.elapsed };
 }
 
@@ -247,7 +251,7 @@ function startAction(kind: WorkerKind) {
   terminate('execution', CANCELLED);
   currentAction = kind;
   clearOutput();
-  setExecutionTime(null);
+  lastAction.set(kind === 'execution' ? 'Run' : 'Check');
   setRunning(true);
   return ++currentRunId;
 }
@@ -260,6 +264,7 @@ function finishAction(id: number) {
 }
 
 export async function runCode() {
+  if (get(activeFile) === GLOBALS_FILE) return checkCode();
   const id = startAction('execution');
   const fileName = get(activeFile);
   appendOutput({ type: 'log', text: 'Running ' + fileName + '...' });
@@ -288,7 +293,7 @@ export async function checkCode() {
   appendOutput({ type: 'log', text: 'Type checking ' + fileName + '...' });
 
   try {
-    const { diagnostics, elapsed } = await readDiagnostics(getActiveFileContent());
+    const { diagnostics, elapsed } = await readDiagnostics(getActiveFileContent(), true);
     if (currentRunId !== id) return;
     setExecutionTime(elapsed);
 
@@ -305,9 +310,10 @@ export async function checkCode() {
     appendOutput({ type: 'log', text: 'Found ' + summary.join(', ') + ':' });
 
     for (const diag of diagnostics) {
-      const location = fileName + '(' + (diag.startLine + 1) + ', ' + (diag.startCol + 1) + ')';
+      const file = diag.moduleName === GLOBALS_FILE ? GLOBALS_FILE : fileName;
+      const location = file + '(' + (diag.startLine + 1) + ', ' + (diag.startCol + 1) + ')';
       const type = diag.severity === 'error' ? 'error' : diag.severity === 'warning' ? 'warn' : 'log';
-      appendOutput({ type, text: location + ': ' + diag.type + ': ' + diag.message });
+      appendOutput({ type, text: location + ': ' + diag.type + ': ' + diag.message, location: { file, line: diag.startLine + 1, byteColumn: diag.startCol } });
     }
   } catch (error) {
     if (currentRunId === id) appendOutput({ type: 'error', text: errorMessage(error) });
@@ -332,3 +338,7 @@ export async function getBytecode(
 }
 
 export type { LuauDiagnostic, LuauCompletion, ExecuteResult } from './types';
+
+export async function collectSymbols(documents: Record<string, string>) {
+  return (await request('analysis', { type: 'symbols', documents })).result;
+}

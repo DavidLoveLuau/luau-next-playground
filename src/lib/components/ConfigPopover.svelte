@@ -96,6 +96,11 @@
   }
 
   let popoverEl: HTMLElement;
+
+  export function openFlags() {
+    tab = 'fflags';
+    popoverEl.showPopover();
+  }
 </script>
 
 <Button 

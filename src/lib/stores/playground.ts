@@ -87,7 +87,10 @@ export const scriptInput = writable('');
 export const activeFile = writable<string>(initialState.activeFile);
 export const output = writable<OutputLine[]>([]);
 export const isRunning = writable<boolean>(false);
+export const lastAction = writable<'Run' | 'Check' | null>(null);
 export const executionTime = writable<number | null>(null);
+export const indentSpaces = 4;
+export const cursorColumn = writable(1);
 export const cursorLine = writable<number>(1);
 
 export function setExecutionTime(ms: number | null) {
@@ -186,6 +189,8 @@ export function appendOutput(line: OutputLine) {
 
 export function clearOutput() {
   output.set([]);
+  lastAction.set(null);
+  executionTime.set(null);
 }
 
 export function setRunning(running: boolean) {

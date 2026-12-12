@@ -14,6 +14,7 @@ import type { CompletionResult, Completion } from '@codemirror/autocomplete';
 import type { Extension } from '@codemirror/state';
 import { getDiagnostics, getAutocomplete, getHover, getAvailableModules, type LuauCompletion } from '$lib/luau/wasm';
 import { completeExperimentalSyntax, highlightLuauHtml } from './textmate';
+import { suggestFFlags } from './flagSuggestions';
 import { effectiveFFlags } from '$lib/stores/fflags';
 import { activeFile } from '$lib/stores/playground';
 import { get } from 'svelte/store';
@@ -53,12 +54,14 @@ function createLuauLinter() {
         });
       }
 
+      suggestFFlags(view.state, diagnostics);
       return diagnostics;
     } catch (error) {
       console.error('[Luau Linter] Error:', error);
       return [];
     }
   }, {
+    needsRefresh: update => update.transactions.some(transaction => transaction.reconfigured),
     delay: 300, // Debounce diagnostics by 300ms
   });
 }

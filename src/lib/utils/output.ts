@@ -24,6 +24,23 @@ export interface OutputLine {
   type: 'log' | 'error' | 'warn';
   text: string;
   values?: LuauValue[];
+  location?: { file: string; line: number; byteColumn: number };
+}
+
+// Check provides structured positions. Run returns Luau errors and stack frames as text.
+export function problemLocation(problem: OutputLine, files: Record<string, string>): OutputLine['location'] {
+  if (problem.location) return Object.hasOwn(files, problem.location.file) ? problem.location : undefined;
+  if (problem.type !== 'error') return;
+
+  // A require error can include both the caller and the failing module. Prefer the latter.
+  let target;
+  for (const part of problem.text.split(/: error (?:running|loading) module '[^']+': /)) {
+    const match = /^(?:\t=)?(.+?):([1-9]\d*)(?=:| in |$)/.exec(part);
+    if (match && Object.hasOwn(files, match[1])) {
+      target = { file: match[1], line: Number(match[2]), byteColumn: 0 };
+    }
+  }
+  return target;
 }
 
 /**

@@ -54,8 +54,8 @@
 }
 
 @theme {
-  --font-sans: "Builder Sans", "Arial Builder Fallback", system-ui, -apple-system, sans-serif;
-  --font-mono: "Builder Mono", "Courier Builder Fallback", ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
+  --font-sans: "Segoe UI", "Builder Sans", "Arial Builder Fallback", system-ui, -apple-system, sans-serif;
+  --font-mono: Consolas, "Builder Mono", "Courier Builder Fallback", ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
   
   /* Extended color palette */
   --color-extended-white-100: #ffffff;
@@ -130,20 +130,26 @@ html, body {
 /* Light theme (default) */
 :root {
   color-scheme: light;
+  --toolbar-height: 2.5rem;
+  --tabs-height: 2rem;
+  --scrollbar-size: 0.625rem;
+  --scrollbar-track: var(--bg-editor);
+  --scrollbar-thumb: color-mix(in srgb, var(--text-secondary) 48%, var(--scrollbar-track));
+  --scrollbar-hover: var(--text-secondary);
   --bg-primary: var(--color-extended-white-100);
-  --bg-secondary: var(--color-extended-gray-100);
-  --bg-tertiary: var(--color-extended-gray-200);
-  --bg-editor: var(--color-extended-white-100);
-  --text-primary: var(--color-extended-gray-900);
-  --text-secondary: var(--color-extended-gray-700);
-  --text-muted: var(--color-extended-gray-600);
-  --border-color: var(--color-extended-gray-300);
-  --accent: var(--color-accent-500);
+  --bg-secondary: #f7f8fb;
+  --bg-tertiary: #edf0f6;
+  --bg-editor: #fff;
+  --text-primary: #202839;
+  --text-secondary: #58667d;
+  --text-muted: #65738b;
+  --border-color: #dfe4ed;
+  --accent: #374cf4;
   --accent-hover: var(--color-accent-600);
   
   /* Light mode surface colors for editor */
-  --editor-surface-0: var(--color-extended-white-100);
-  --editor-surface-100: var(--color-extended-gray-100);
+  --editor-surface-0: var(--bg-editor);
+  --editor-surface-100: #eff3ff;
   --editor-surface-200: var(--color-extended-white-100);
   --editor-surface-300: var(--color-extended-gray-100);
 }
@@ -152,19 +158,19 @@ html, body {
 .dark {
   color-scheme: dark;
   --bg-primary: var(--color-extended-gray-1100);
-  --bg-secondary: var(--color-extended-gray-1000);
-  --bg-tertiary: var(--color-extended-gray-900);
-  --bg-editor: var(--color-extended-gray-1200);
-  --text-primary: var(--color-extended-gray-200);
-  --text-secondary: var(--color-extended-gray-500);
-  --text-muted: var(--color-extended-gray-600);
-  --border-color: var(--color-extended-gray-800);
-  --accent: var(--color-accent-400);
+  --bg-secondary: #202430;
+  --bg-tertiary: #2c3241;
+  --bg-editor: #181b24;
+  --text-primary: #e4e9fa;
+  --text-secondary: #a0abc1;
+  --text-muted: #98a5bd;
+  --border-color: #343949;
+  --accent: #5265ef;
   --accent-hover: var(--color-accent-500);
   
   /* Dark mode surface colors for editor */
-  --editor-surface-0: var(--color-extended-gray-1200);
-  --editor-surface-100: var(--color-extended-gray-1100);
+  --editor-surface-0: var(--bg-editor);
+  --editor-surface-100: #252e48;
   --editor-surface-200: var(--color-extended-gray-1000);
   --editor-surface-300: var(--color-extended-gray-900);
 }
@@ -172,6 +178,37 @@ html, body {
 body {
   background-color: var(--bg-primary);
   color: var(--text-primary);
+}
+
+/* Keep native scrolling and use the active editor palette. */
+@supports selector(::-webkit-scrollbar) {
+  #app :is(.cm-scroller, textarea, .overflow-auto, .overflow-y-auto, .overflow-x-auto)::-webkit-scrollbar {
+    width: var(--scrollbar-size);
+    height: var(--scrollbar-size);
+    background: var(--scrollbar-track);
+  }
+
+  #app ::-webkit-scrollbar-thumb {
+    background: var(--scrollbar-thumb);
+    border: 2px solid transparent;
+    background-clip: padding-box;
+    border-radius: var(--scrollbar-size);
+  }
+
+  #app ::-webkit-scrollbar-thumb:hover {
+    background-color: var(--scrollbar-hover);
+  }
+
+  #app ::-webkit-scrollbar-corner {
+    background: var(--scrollbar-track);
+  }
+}
+
+@supports not selector(::-webkit-scrollbar) {
+  #app :where(.cm-scroller, textarea, .overflow-auto, .overflow-y-auto, .overflow-x-auto) {
+    scrollbar-width: thin;
+    scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
+  }
 }
 
 /* Ghost button hover/active states */
@@ -253,10 +290,83 @@ body {
   content: '';
 }
 
-/* Prevent iOS auto-zoom on focus by ensuring font is at least 16px on mobile (except in embed mode) */
-@media screen and (max-width: 768px) {
-  body:not(.embed-mode) .cm-content,
-  body:not(.embed-mode) .cm-gutters {
-    font-size: 16px !important;
-  }
+/* Keep embedded editors at their measured size. */
+body:not(.embed-mode) .cm-editor .cm-scroller {
+  font-size: 16px;
+  line-height: 1.55;
+}
+
+/* CodeMirror symbol commands share the editor theme's text field. */
+.cm-editor .cm-symbol-dialog {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 10px;
+  background: var(--bg-secondary);
+  color: var(--text-primary);
+  font: 13px/1.4 var(--font-sans);
+  container-type: inline-size;
+}
+
+.cm-symbol-dialog form,
+.cm-editor .cm-symbol-dialog label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  font-size: inherit;
+}
+
+.cm-symbol-dialog form { flex: 1; }
+.cm-symbol-dialog label { flex: 0 1 auto; }
+.cm-editor .cm-symbol-dialog input.cm-textfield {
+  height: 24px !important;
+  padding: 0 8px !important;
+  width: 28ch;
+  min-width: 0;
+  font-family: var(--font-mono);
+}
+
+.cm-symbol-dialog input::selection {
+  color: var(--text-primary);
+  background: color-mix(in srgb, var(--accent) 35%, var(--bg-editor));
+}
+
+.cm-editor .cm-symbol-dialog .cm-button,
+.cm-editor .cm-symbol-dialog .cm-dialog-close {
+  position: static;
+  flex: none;
+  border: 0;
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.cm-editor .cm-symbol-dialog .cm-button {
+  height: 24px;
+  padding: 0 10px;
+  color: white;
+  background: var(--accent);
+  font: 500 13px var(--font-sans);
+}
+
+.cm-editor .cm-symbol-dialog .cm-button:hover,
+.cm-editor .cm-symbol-dialog .cm-button:active {
+  background: var(--accent-hover);
+}
+
+.cm-editor .cm-symbol-dialog .cm-dialog-close {
+  width: 24px;
+  height: 24px;
+  color: var(--text-secondary);
+  font-size: 19px;
+  line-height: 1;
+}
+
+.cm-symbol-dialog .cm-dialog-close:hover { background: var(--bg-tertiary); }
+
+@container (max-width: 440px) {
+  .cm-symbol-dialog form { align-items: end; gap: 8px; }
+  .cm-editor .cm-symbol-dialog label { flex-direction: column; align-items: start; gap: 2px; }
+  .cm-symbol-dialog input { max-width: 100%; }
+  .cm-editor .cm-symbol-dialog .cm-dialog-close { align-self: end; }
 }
