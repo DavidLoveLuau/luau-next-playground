@@ -15,6 +15,7 @@ export interface PlaygroundState {
 }
 
 interface PersistedPlaygroundState {
+  tabs?: string[];
   files: Record<string, string>;
   activeFile: string;
 }
@@ -38,7 +39,7 @@ end
 print("Sum:", sum)
 `;
 
-function loadFromStorage(): { files: Record<string, string>; activeFile: string } | null {
+function loadFromStorage(): PersistedPlaygroundState | null {
   if (typeof window === 'undefined') return null;
   if (detectEmbedMode()) return null;
 
@@ -53,14 +54,14 @@ function loadFromStorage(): { files: Record<string, string>; activeFile: string 
     const fileNames = Object.keys(parsed.files);
     if (fileNames.length === 0) return null;
     if (!(parsed.activeFile in parsed.files)) return null;
-    return { files: parsed.files as Record<string, string>, activeFile: parsed.activeFile };
+    return { tabs: parsed.tabs, files: parsed.files as Record<string, string>, activeFile: parsed.activeFile };
   } catch {
     return null;
   }
 }
 
 // Load initial state from URL if available
-function getInitialState(): { files: Record<string, string>; activeFile: string } {
+function getInitialState(): PersistedPlaygroundState {
   const defaultState = { files: { [DEFAULT_FILENAME]: defaultCode }, activeFile: DEFAULT_FILENAME };
   
   if (typeof window === 'undefined') {
@@ -83,6 +84,10 @@ const initialState = getInitialState();
 
 // Stores - initialized with URL state if available
 export const files = writable<Record<string, string>>(initialState.files);
+const restored = Array.isArray(initialState.tabs)
+  ? initialState.tabs.filter(name => Object.hasOwn(initialState.files, name))
+  : Object.keys(initialState.files);
+export const tabs = writable([...new Set([...restored, initialState.activeFile])]);
 export const scriptInput = writable('');
 export const activeFile = writable<string>(initialState.activeFile);
 export const output = writable<OutputLine[]>([]);
@@ -120,6 +125,7 @@ function saveToStorage(): void {
     if (!(a in f)) return;
 
     const state: PersistedPlaygroundState = {
+      tabs: get(tabs),
       files: f,
       activeFile: a,
     };
@@ -133,30 +139,41 @@ function saveToStorage(): void {
 // Persist editor state (files + active file) between reloads
 if (typeof window !== 'undefined' && !detectEmbedMode()) {
   const scheduleSave = debounce(saveToStorage, 250);
+  tabs.subscribe(scheduleSave);
+  window.addEventListener('pagehide', saveToStorage);
   files.subscribe(() => scheduleSave());
   activeFile.subscribe(() => scheduleSave());
 }
 
 // Actions
+export function validPath(name: string, previous?: string) {
+  const parts = name.split('/');
+  if (parts.some(part => !part.trim() || part === '.' || part === '..' || part.includes('\\'))) return false;
+  if (parts[0].startsWith('@') || parts.at(-1) === '.luau') return false;
+  return !Object.keys(get(files)).some(path => path !== previous &&
+    (path === name || path.startsWith(name + '/') || name.startsWith(path + '/')));
+}
+
 export function addFile(name: string, content: string = '') {
-  files.update((f) => ({ ...f, [name]: content }));
-  activeFile.set(name);
+  if (!validPath(name)) return;
+  files.update(f => ({ ...f, [name]: content }));
+  setActiveFile(name);
+}
+
+export function closeTab(name: string) {
+  const open = get(tabs);
+  if (open.length <= 1 || !open.includes(name)) return;
+  const next = open.filter(path => path !== name);
+  tabs.set(next);
+  if (get(activeFile) === name) activeFile.set(next[Math.min(open.indexOf(name), next.length - 1)]);
 }
 
 export function removeFile(name: string) {
-  files.update((f) => {
-    const { [name]: _, ...rest } = f;
-    return rest;
-  });
-  
-  // Switch to another file if we removed the active one
-  const currentActive = get(activeFile);
-  if (currentActive === name) {
-    const remaining = Object.keys(get(files));
-    if (remaining.length > 0) {
-      activeFile.set(remaining[0]);
-    }
-  }
+  const remaining = Object.keys(get(files)).filter(path => path !== name);
+  if (!remaining.length) return;
+  if (get(tabs).length === 1 && get(activeFile) === name) setActiveFile(remaining[0]);
+  closeTab(name);
+  files.update(({ [name]: _, ...rest }) => rest);
 }
 
 export function updateFile(name: string, content: string) {
@@ -164,7 +181,8 @@ export function updateFile(name: string, content: string) {
 }
 
 export function renameFile(oldName: string, newName: string) {
-  if (oldName === newName) return;
+  if (oldName === newName || !validPath(newName, oldName)) return;
+  tabs.update(open => open.map(path => path === oldName ? newName : path));
   
   files.update((f) => {
     const content = f[oldName];
@@ -180,6 +198,8 @@ export function renameFile(oldName: string, newName: string) {
 }
 
 export function setActiveFile(name: string) {
+  if (!Object.hasOwn(get(files), name)) return;
+  if (!get(tabs).includes(name)) tabs.update(open => [...open, name]);
   activeFile.set(name);
 }
 

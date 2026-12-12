@@ -1,3 +1,6 @@
+import pinned from '@phosphor-icons/core/assets/regular/push-pin-slash.svg?raw';
+import pin from '@phosphor-icons/core/assets/regular/push-pin.svg?raw';
+import folder from '@phosphor-icons/core/assets/regular/folder.svg?raw';
 // Import Phosphor icons directly from @phosphor-icons/core (Bold weight)
 import play from '@phosphor-icons/core/assets/fill/play-fill.svg?raw';
 import stop from '@phosphor-icons/core/assets/fill/stop-fill.svg?raw';
@@ -32,7 +35,7 @@ import sliders from '@phosphor-icons/core/assets/regular/sliders-horizontal.svg?
 export const icons = {
   branch, sliders,
   warning, chart, trash, copies,
-  cube,
+  folder, pin, pinned, cube,
   terminal,
   input,
   play,

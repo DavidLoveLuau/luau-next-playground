@@ -1,5 +1,6 @@
 <script lang="ts">
   import { Icon } from '$lib/icons';
+  import FileTree from '$lib/components/FileTree.svelte';
   import TabBar from '$lib/components/TabBar.svelte';
   import StatusBar from '$lib/components/StatusBar.svelte';
   import CodeActions from '$lib/components/CodeActions.svelte';
@@ -18,6 +19,7 @@
   import { derived } from 'svelte/store';
   import { onMount } from 'svelte';
 
+  let filesOpen = $state(false);
   let tabBar = $state<TabBar>();
   let runtime = $state('Loading');
   let mounted = $state(false);
@@ -116,10 +118,13 @@
 
 <div class="flex flex-col h-full bg-(--bg-primary) overflow-hidden">
   {#if !overlayActions}
-    <TabBar bind:this={tabBar} />
+    <TabBar bind:this={tabBar} bind:filesOpen />
   {/if}
   
   <main class="flex-1 flex flex-col md:flex-row min-h-0 overflow-hidden">
+    {#if !$isEmbed}
+      <FileTree bind:open={filesOpen} />
+    {/if}
     <div class="workspace">
       <!-- Editor area (split when bytecode view is open) -->
       <!-- Vertical split on mobile, horizontal on desktop -->
@@ -196,6 +201,13 @@
 </div>
 
 <style>
+  @media (min-width: 768px) {
+    main:has(.bytecode-panel):has(.input-panel:not(.collapsed)) {
+      --input-width: 18vw;
+      --bytecode-width: 24vw;
+    }
+  }
+
   .workspace {
     display: flex;
     flex-direction: column;

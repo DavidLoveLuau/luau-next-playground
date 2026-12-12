@@ -1,3 +1,4 @@
+import { LUAURC, readConfig } from './luaurc';
 import { GLOBALS_FILE } from './definitions';
 // This module and settings.ts share the existing lint catalog promise.
 import { get, writable } from 'svelte/store';
@@ -195,12 +196,30 @@ export function stopExecution() {
 }
 
 async function readDiagnostics(code: string, includeGlobals = false) {
-  const definitionsOnly = get(activeFile) === GLOBALS_FILE;
-  const response = await request('analysis', { type: 'getDiagnostics', definitionsOnly, code, sources: getAllFiles() });
+  const files = getAllFiles();
+  const fileName = get(activeFile);
+  const configOnly = fileName === LUAURC;
+  const configSource = configOnly ? code : files[LUAURC];
+  const configDiagnostics: LuauDiagnostic[] = [];
+  if ((includeGlobals || configOnly) && configSource !== undefined) {
+    await loadLuauWasm();
+    for (const issue of readConfig(configSource, Object.keys(files), await getAllLints).issues) {
+      const lines = configSource.slice(0, issue.from).split('\n');
+      const startCol = new TextEncoder().encode(lines.at(-1)).length;
+      configDiagnostics.push({
+        moduleName: LUAURC, kind: 'error', type: 'Config', code: 0,
+        message: issue.message, severity: issue.severity,
+        startLine: lines.length - 1, startCol, endLine: lines.length - 1, endCol: startCol + 1,
+      });
+    }
+  }
+  if (configOnly) return { diagnostics: configDiagnostics, elapsed: 0 };
+  const definitionsOnly = fileName === GLOBALS_FILE;
+  const response = await request('analysis', { type: 'getDiagnostics', fileName, definitionsOnly, code, sources: files });
   const diagnostics = response.result.diagnostics.filter((diag) => diag.moduleName === GLOBALS_FILE
     ? definitionsOnly || includeGlobals
-    : !diag.moduleName || diag.moduleName === 'main');
-  return { diagnostics, elapsed: response.elapsed };
+    : !diag.moduleName || diag.moduleName === fileName);
+  return { diagnostics: [...configDiagnostics, ...diagnostics], elapsed: response.elapsed };
 }
 
 function reportAnalysisError(error: unknown) {
@@ -218,7 +237,7 @@ export async function getDiagnostics(code: string): Promise<{ diagnostics: LuauD
 
 export async function getAutocomplete(code: string, line: number, col: number): Promise<LuauCompletion[]> {
   try {
-    const { result } = await request('analysis', { type: 'autocomplete', code, line, col, sources: getAllFiles() });
+    const { result } = await request('analysis', { type: 'autocomplete', fileName: get(activeFile), code, line, col, sources: getAllFiles() });
     return result.items;
   } catch (error) {
     reportAnalysisError(error);
@@ -228,7 +247,7 @@ export async function getAutocomplete(code: string, line: number, col: number): 
 
 export async function getHover(code: string, line: number, col: number): Promise<string | null> {
   try {
-    const { result } = await request('analysis', { type: 'hover', code, line, col, sources: getAllFiles() });
+    const { result } = await request('analysis', { type: 'hover', fileName: get(activeFile), code, line, col, sources: getAllFiles() });
     return result.content;
   } catch (error) {
     reportAnalysisError(error);
@@ -264,7 +283,7 @@ function finishAction(id: number) {
 }
 
 export async function runCode() {
-  if (get(activeFile) === GLOBALS_FILE) return checkCode();
+  if ([LUAURC, GLOBALS_FILE].includes(get(activeFile))) return checkCode();
   const id = startAction('execution');
   const fileName = get(activeFile);
   appendOutput({ type: 'log', text: 'Running ' + fileName + '...' });
@@ -310,7 +329,7 @@ export async function checkCode() {
     appendOutput({ type: 'log', text: 'Found ' + summary.join(', ') + ':' });
 
     for (const diag of diagnostics) {
-      const file = diag.moduleName === GLOBALS_FILE ? GLOBALS_FILE : fileName;
+      const file = diag.moduleName === LUAURC ? LUAURC : diag.moduleName === GLOBALS_FILE ? GLOBALS_FILE : fileName;
       const location = file + '(' + (diag.startLine + 1) + ', ' + (diag.startCol + 1) + ')';
       const type = diag.severity === 'error' ? 'error' : diag.severity === 'warning' ? 'warn' : 'log';
       appendOutput({ type, text: location + ': ' + diag.type + ': ' + diag.message, location: { file, line: diag.startLine + 1, byteColumn: diag.startCol } });
@@ -330,6 +349,7 @@ export async function getBytecode(
   showRemarks = false,
 ) {
   try {
+    if (get(activeFile) === LUAURC) return { success: true, bytecode: '' };
     const { result } = await request('analysis', { type: 'getBytecode', code, optimizationLevel, debugLevel, outputFormat, showRemarks });
     return result;
   } catch (error) {

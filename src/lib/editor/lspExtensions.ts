@@ -16,7 +16,8 @@ import { getDiagnostics, getAutocomplete, getHover, getAvailableModules, type Lu
 import { completeExperimentalSyntax, highlightLuauHtml } from './textmate';
 import { suggestFFlags } from './flagSuggestions';
 import { effectiveFFlags } from '$lib/stores/fflags';
-import { activeFile } from '$lib/stores/playground';
+import { LUAURC, readConfig } from '../luau/luaurc';
+import { activeFile, getAllFiles } from '$lib/stores/playground';
 import { get } from 'svelte/store';
 
 // ============================================================================
@@ -105,7 +106,7 @@ function toRequirePathCompletions(modules: string[], currentFile: string): strin
       completions.push(mod);
       continue;
     }
-    if (!mod || mod === 'main' || mod === 'main.luau' || mod.includes('/')) continue;
+    if (!mod || mod === 'main' || mod === 'main.luau') continue;
     if (mod === currentFile) continue;
     if (mod.replace(/\.(luau|lua)$/, '') === currentBase) continue;
 
@@ -118,18 +119,35 @@ function toRequirePathCompletions(modules: string[], currentFile: string): strin
     }
   }
 
+  const files = getAllFiles();
+  const { aliases } = readConfig(files[LUAURC], Object.keys(files));
   for (const [base, info] of variants) {
+    const dirs = currentFile.split('/').slice(0, -1);
+    const target = base.split('/');
+    while (dirs.length && target.length > 1 && dirs[0] === target[0]) {
+      dirs.shift();
+      target.shift();
+    }
+    const relative = (dirs.length ? '../'.repeat(dirs.length) : './') + target.join('/');
     const count = Number(info.exact) + Number(info.luau) + Number(info.lua);
+
+    for (const [alias, directory] of aliases) {
+      if (!base.startsWith(directory)) continue;
+      const path = '@' + alias + '/' + base.slice(directory.length);
+      if (count === 1 || info.exact) completions.push(path);
+      if (count > 1 && info.luau) completions.push(path + '.luau');
+      if (count > 1 && info.lua) completions.push(path + '.lua');
+    }
 
     // Prefer extensionless ./path only when it resolves unambiguously.
     if (count === 1) {
-      completions.push(`./${base}`);
+      completions.push(relative);
       continue;
     }
 
-    if (info.exact) completions.push(`./${base}`);
-    if (info.luau) completions.push(`./${base}.luau`);
-    if (info.lua) completions.push(`./${base}.lua`);
+    if (info.exact) completions.push(relative);
+    if (info.luau) completions.push(`${relative}.luau`);
+    if (info.lua) completions.push(`${relative}.lua`);
   }
 
   return completions.sort((a, b) => a.localeCompare(b));

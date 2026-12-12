@@ -1,3 +1,5 @@
+import { testLuaurc } from './test-luaurc.mjs';
+import { testFileTree } from './test-file-tree.mjs';
 import { testSymbols } from './test-symbols.mjs';
 import { testFlagSuggestions } from './test-flag-suggestions.mjs';
 import assert from 'node:assert/strict';
@@ -395,10 +397,25 @@ try {
     await output.getByText(/globals.d.luau.*Unknown type 'Missing'/).first().waitFor();
     await globals.getByLabel('Close tab').click();
     await check.click();
+    await output.getByText(/globals.d.luau.*Unknown type 'Missing'/).first().waitFor();
+    await page.locator('#files-toggle').click();
+    page.once('dialog', dialog => dialog.accept());
+    await page.getByLabel('Delete globals.d.luau').click();
+    await page.keyboard.press('Escape');
+    await check.click();
     await output.getByText(/Unknown type 'Box'/).first().waitFor();
     assert.equal(await output.getByText(/Unknown type 'Missing'/).count(), 0);
     console.log('PASS: global definitions, completion, Share, diagnostics and removal');
 
+    const treePage = await browser.newPage();
+    treePage.setDefaultTimeout(10000);
+    await testFileTree(treePage, url);
+    await treePage.close();
+    const configPage = await browser.newPage();
+    configPage.setDefaultTimeout(10000);
+    configPage.on('pageerror', error => pageErrors.push(error.message));
+    await testLuaurc(configPage, url);
+    await configPage.close();
     await testSymbols(page, url);
     await testFlagSuggestions(page, url);
     assert.deepEqual(pageErrors, []);

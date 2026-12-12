@@ -1,3 +1,5 @@
+import { configEditor } from './configEditor';
+import { LUAURC } from '../luau/luaurc';
 /**
  * CodeMirror Editor Setup
  * 
@@ -21,7 +23,7 @@ import { luauEnterKeymap, luauIndentation } from './luauBlocks';
 import { forceLinting, lintGutter } from '@codemirror/lint';
 import { EDITOR_FONT_SIZE, EDITOR_LINE_HEIGHT, EDITOR_PADDING_Y } from './metrics';
 import { themeMode } from '$lib/utils/theme';
-import { cursorLine, cursorColumn, indentSpaces, isRunning } from '$lib/stores/playground';
+import { activeFile, cursorLine, cursorColumn, indentSpaces, isRunning } from '$lib/stores/playground';
 import { keybindings, type KeybindingMode } from '$lib/stores/settings';
 import { runCode, stopExecution } from '$lib/luau/wasm';
 import { get } from 'svelte/store';
@@ -82,7 +84,7 @@ function reconfigureAll(effects: StateEffect<unknown>): void {
 /**
  * Create base extensions for the editor.
  */
-function createExtensions(onChange: (content: string) => void): Extension[] {
+function createExtensions(file: string, onChange: (content: string) => void): Extension[] {
   return [
     // Alternate keybindings (dynamic), must precede other keymaps
     keybindingsCompartment.of(getKeybindingsExtension()),
@@ -104,10 +106,10 @@ function createExtensions(onChange: (content: string) => void): Extension[] {
     highlightSelectionMatches(),
     lintGutter(),
     
-    symbolCommands,
+    file === LUAURC ? [] : symbolCommands,
     // Keymaps
     keymap.of([
-      ...luauEnterKeymap,
+      ...(file === LUAURC ? [] : luauEnterKeymap),
       ...closeBracketsKeymap,
       { key: 'Mod-Enter', run: () => { get(isRunning) ? stopExecution() : runCode(); return true; } },
       ...defaultKeymap,
@@ -118,9 +120,7 @@ function createExtensions(onChange: (content: string) => void): Extension[] {
     ]),
     
     // Luau language + LSP extensions
-    languageCompartment.of(languageExtension),
-    luauIndentation(),
-    ...luauLspExtensions(),
+    file === LUAURC ? configEditor() : [languageCompartment.of(languageExtension), luauIndentation(), ...luauLspExtensions()],
     
     // Theme (dynamic)
     themeCompartment.of(getThemeExtension()),
@@ -184,7 +184,7 @@ export function createEditor(
 
   const state = EditorState.create({
     doc: initialContent,
-    extensions: createExtensions(onChange),
+    extensions: createExtensions(get(activeFile), onChange),
   });
 
   editorView = new EditorView({
@@ -279,7 +279,7 @@ export function switchFile(fileName: string, content: string): void {
     // Create a fresh state for this file with its own history
     nextState = EditorState.create({
       doc: content,
-      extensions: createExtensions(onChangeCallback || (() => {})),
+      extensions: createExtensions(fileName, onChangeCallback || (() => {})),
     });
     fileStates.set(fileName, nextState);
   }

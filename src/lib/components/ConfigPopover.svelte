@@ -18,12 +18,15 @@
     type OutputFormat,
     type KeybindingMode
   } from '$lib/stores/settings';
+  import { files } from '$lib/stores/playground';
+  import { LUAURC, readConfig } from '$lib/luau/luaurc';
   import { getAllLints } from "$lib/luau/wasm";
   import Button from '$lib/components/Button.svelte';
   import { Icon } from '$lib/icons';
   import FFlagsSettings from './FFlagsSettings.svelte';
   import { onMount } from 'svelte';
 
+  const project = $derived(readConfig($files[LUAURC], Object.keys($files)));
   let tab = $state<'settings' | 'fflags'>('settings');
   let language = $state<'en' | 'ru'>('en');
   const russian = $derived(language === 'ru');
@@ -169,6 +172,9 @@
     <div class="space-y-3">
       <span class="text-xs font-semibold text-(--text-secondary) uppercase tracking-wide">{russian ? 'Проверка типов' : 'Type Checking'}</span>
       
+      {#if project.mode}
+        <p class="text-xs text-(--text-muted)">{russian ? 'Для файлов без директивы действует режим из .luaurc' : 'Files without a directive use the mode from .luaurc'} ({project.mode})</p>
+      {/if}
       <!-- Mode Selection -->
       <div class="space-y-1.5">
         <span class="text-xs text-(--text-muted)">{russian ? 'Режим' : 'Mode'}</span>
@@ -299,6 +305,9 @@
     <div class="space-y-3">
       <span class="text-xs font-semibold text-(--text-secondary) uppercase tracking-wide">{russian ? 'Линтер' : 'Lints'}</span>
 
+      {#if project.lint.size}
+        <p class="text-xs text-(--text-muted)">{russian ? 'Правила из .luaurc имеют приоритет над настройками ниже.' : 'Rules in .luaurc override the defaults below.'}</p>
+      {/if}
       <!-- Enabled Lints -->
       <div class="space-y-1.5">
         <span class="text-xs text-(--text-muted)">{russian ? 'Включённые правила' : 'Enabled Lints'}</span>

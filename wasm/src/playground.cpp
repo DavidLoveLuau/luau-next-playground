@@ -330,7 +330,7 @@ static int playgroundPrint(lua_State* L) {
     return 0;
 }
 
-// Normalize module names for the flat playground filesystem.
+// Normalize module names for the playground filesystem.
 static std::string normalizeModulePath(const std::string& path) {
     std::string result = path;
     
@@ -367,16 +367,12 @@ static bool hasExplicitModuleExtension(const std::string& path) {
            path.size() >= 4 && path.compare(path.size() - 4, 4, ".lua") == 0;
 }
 
-// Resolve a module path in a flat filesystem (no directories, no aliases).
-static ModuleLookupResult findFlatModule(const std::string& moduleName) {
+// Resolve a module path in the project.
+static ModuleLookupResult findProjectModule(const std::string& moduleName) {
     if (g_libraries.count(moduleName))
         return {ModuleLookupStatus::Found, moduleName};
     std::string normalized = normalizeModulePath(moduleName);
     if (normalized.empty())
-        return {ModuleLookupStatus::NotFound, ""};
-
-    // Flat filesystem: slash-separated module names are unsupported.
-    if (normalized.find('/') != std::string::npos)
         return {ModuleLookupStatus::NotFound, ""};
 
     const bool hasExact = g_modules.find(normalized) != g_modules.end();
@@ -447,7 +443,29 @@ static luarequire_NavigateResult requireJumpToAlias(lua_State* L, void* ctx, con
     return NAVIGATE_NOT_FOUND;
 }
 
+// Each worker has its own WASM instance. Targets are normalized project directories.
+static std::unordered_map<std::string, std::string> projectAliases;
+
+EXPORT void luau_set_alias(const char* alias, const char* directory) {
+    if (!*alias)
+        projectAliases.clear();
+    else
+        projectAliases[alias] = directory;
+}
+
+static const std::string* projectAlias(std::string name) {
+    for (char& ch : name)
+        if (ch >= 'A' && ch <= 'Z')
+            ch += 'a' - 'A';
+    auto it = projectAliases.find(name);
+    return it == projectAliases.end() ? nullptr : &it->second;
+}
+
 static luarequire_NavigateResult requireAliasOverride(lua_State*, void* ctx, const char* alias) {
+    if (const auto* directory = projectAlias(alias)) {
+        static_cast<PlaygroundRequireContext*>(ctx)->currentModule = *directory;
+        return NAVIGATE_SUCCESS;
+    }
     const std::string_view name(alias);
     if (name != "std" && name != "lute")
         return NAVIGATE_NOT_FOUND;
@@ -462,7 +480,9 @@ static luarequire_NavigateResult requireToParent(lua_State* L, void* ctx) {
     if (!requireCtx || requireCtx->currentModule.empty())
         return NAVIGATE_NOT_FOUND;
 
-    requireCtx->currentModule.clear();
+    auto& path = requireCtx->currentModule;
+    const auto slash = path.rfind('/', path.size() - 2);
+    path.resize(slash == std::string::npos ? 0 : slash + 1);
     return NAVIGATE_SUCCESS;
 }
 
@@ -474,10 +494,20 @@ static luarequire_NavigateResult requireToChild(lua_State* L, void* ctx, const c
         return NAVIGATE_NOT_FOUND;
 
     const auto& parent = requireCtx->currentModule;
-    if (!parent.empty() && parent != "@std/" && parent != "@lute/")
+    if (!parent.empty() && parent.back() != '/')
         return NAVIGATE_NOT_FOUND;
 
-    ModuleLookupResult lookup = findFlatModule(parent + name);
+    const std::string candidate = parent + name;
+    ModuleLookupResult lookup = findProjectModule(candidate);
+    if (lookup.status == ModuleLookupStatus::NotFound) {
+        const std::string prefix = candidate + "/";
+        for (const auto& entry : g_modules) {
+            if (entry.first.rfind(prefix, 0) == 0) {
+                requireCtx->currentModule = prefix;
+                return NAVIGATE_SUCCESS;
+            }
+        }
+    }
     if (lookup.status == ModuleLookupStatus::Ambiguous)
         return NAVIGATE_AMBIGUOUS;
     if (lookup.status != ModuleLookupStatus::Found)
@@ -494,7 +524,7 @@ static bool requireIsModulePresent(lua_State* L, void* ctx) {
     if (!requireCtx)
         return false;
 
-    ModuleLookupResult lookup = findFlatModule(requireCtx->currentModule);
+    ModuleLookupResult lookup = findProjectModule(requireCtx->currentModule);
     return lookup.status == ModuleLookupStatus::Found;
 }
 
@@ -505,7 +535,7 @@ static luarequire_WriteResult requireGetChunkname(lua_State* L, void* ctx, char*
     if (!requireCtx)
         return WRITE_FAILURE;
 
-    ModuleLookupResult lookup = findFlatModule(requireCtx->currentModule);
+    ModuleLookupResult lookup = findProjectModule(requireCtx->currentModule);
     if (lookup.status != ModuleLookupStatus::Found)
         return WRITE_FAILURE;
 
@@ -519,7 +549,7 @@ static luarequire_WriteResult requireGetLoadname(lua_State* L, void* ctx, char* 
     if (!requireCtx)
         return WRITE_FAILURE;
 
-    ModuleLookupResult lookup = findFlatModule(requireCtx->currentModule);
+    ModuleLookupResult lookup = findProjectModule(requireCtx->currentModule);
     if (lookup.status != ModuleLookupStatus::Found)
         return WRITE_FAILURE;
 
@@ -550,7 +580,7 @@ static int requireLoad(lua_State* L, void* ctx, const char* path, const char* ch
     (void)ctx;
 
     const std::string requested = loadname ? loadname : (path ? path : "");
-    ModuleLookupResult lookup = findFlatModule(requested);
+    ModuleLookupResult lookup = findProjectModule(requested);
     if (lookup.status == ModuleLookupStatus::Ambiguous)
         luaL_error(L, "module '%s' is ambiguous", path ? path : requested.c_str());
     if (lookup.status != ModuleLookupStatus::Found)
@@ -1000,22 +1030,35 @@ class PlaygroundFileResolver : public Luau::FileResolver {
 public:
     std::unordered_map<std::string, std::string> sources;
     
-    // Resolve a require path using strict flat-playground semantics.
-    std::pair<bool, std::string> resolveRequirePath(const std::string& path) const {
-        if (!path.empty() && path[0] == '@')
+    std::pair<bool, std::string> resolveRequirePath(const std::string& path, const std::string& from) const {
+        if (!path.empty() && path[0] == '@') {
+            const size_t slash = path.find('/');
+            if (slash != std::string::npos)
+                if (const auto* directory = projectAlias(path.substr(1, slash - 1)))
+                    return resolveRequirePath("./" + path.substr(slash + 1), *directory);
             return {g_libraries.count(path) != 0, path};
-
-        // Require-by-string must be explicit. Flat filesystem supports only ./foo...
-        if (path.rfind("./", 0) != 0)
+        }
+        if (path.rfind("./", 0) != 0 && path.rfind("../", 0) != 0)
             return {false, ""};
 
-        std::string normalized = normalizeModulePath(path);
-        if (normalized.empty())
-            return {false, ""};
-
-        // Flat filesystem: nested paths are unsupported.
-        if (normalized.find('/') != std::string::npos)
-            return {false, ""};
+        std::string normalized = from.substr(0, from.rfind('/') + 1);
+        for (size_t start = 0; start < path.size();) {
+            const size_t end = path.find('/', start);
+            const auto part = path.substr(start, end - start);
+            if (part == "..") {
+                if (normalized.empty())
+                    return {false, ""};
+                normalized.pop_back();
+                normalized.resize(normalized.rfind('/') + 1);
+            } else if (part != "." && !part.empty()) {
+                normalized += part;
+                if (end != std::string::npos)
+                    normalized += '/';
+            }
+            if (end == std::string::npos)
+                break;
+            start = end + 1;
+        }
 
         const bool hasExact = sources.count(normalized) > 0;
 
@@ -1079,13 +1122,12 @@ public:
         Luau::AstExpr* node,
         const Luau::TypeCheckLimits& limits
     ) override {
-        (void)context;
         (void)limits;
 
         if (auto* expr = node->as<Luau::AstExprConstantString>()) {
             std::string path(expr->value.data, expr->value.size);
 
-            auto [found, resolvedName] = resolveRequirePath(path);
+            auto [found, resolvedName] = resolveRequirePath(path, context ? context->name : "");
             if (found)
                 return Luau::ModuleInfo{resolvedName};
 
@@ -1459,20 +1501,20 @@ EXPORT void luau_clear_sources() {
  * Get diagnostics (type errors and lint warnings) for code.
  * Returns: { "diagnostics": [...] }
  */
-EXPORT const char* luau_get_diagnostics(const char* code) {
+EXPORT const char* luau_get_diagnostics(const char* code, const char* fileName) {
     ensureAnalysisInit();
     
-    g_fileResolver->sources["main"] = code;
-    g_frontend->markDirty("main");
+    g_fileResolver->sources[fileName] = code;
+    g_frontend->markDirty(fileName);
     
     // Check all dependency modules first so their types are available
     for (const auto& [name, _] : g_fileResolver->sources) {
-        if (name != "main") {
+        if (name != fileName) {
             g_frontend->check(name);
         }
     }
     
-    Luau::CheckResult result = g_frontend->check("main");
+    Luau::CheckResult result = g_frontend->check(fileName);
     
     std::ostringstream json;
     json << "{\"diagnostics\":[";
@@ -1507,20 +1549,20 @@ EXPORT const char* luau_get_diagnostics(const char* code) {
  * Get autocomplete suggestions at position.
  * Returns: { "items": [...] }
  */
-EXPORT const char* luau_autocomplete(const char* code, int line, int col) {
+EXPORT const char* luau_autocomplete(const char* code, int line, int col, const char* fileName) {
     ensureAnalysisInit();
     
-    g_fileResolver->sources["main"] = code;
-    g_frontend->markDirty("main");
+    g_fileResolver->sources[fileName] = code;
+    g_frontend->markDirty(fileName);
     
     Luau::FrontendOptions opts;
     opts.retainFullTypeGraphs = true;
     opts.forAutocomplete = true;
     opts.runLintChecks = false;
-    g_frontend->check("main", opts);
+    g_frontend->check(fileName, opts);
     
     Luau::Position position{static_cast<unsigned int>(line), static_cast<unsigned int>(col)};
-    Luau::AutocompleteResult result = Luau::autocomplete(*g_frontend, "main", position, nullptr);
+    Luau::AutocompleteResult result = Luau::autocomplete(*g_frontend, fileName, position, nullptr);
     
     std::ostringstream json;
     json << "{\"items\":[";
@@ -1565,24 +1607,24 @@ EXPORT const char* luau_autocomplete(const char* code, int line, int col) {
  * Get hover information at position.
  * Returns: { "content": string | null }
  */
-EXPORT const char* luau_hover(const char* code, int line, int col) {
+EXPORT const char* luau_hover(const char* code, int line, int col, const char* fileName) {
     ensureAnalysisInit();
     
-    g_fileResolver->sources["main"] = code;
-    g_frontend->markDirty("main");
+    g_fileResolver->sources[fileName] = code;
+    g_frontend->markDirty(fileName);
     
     Luau::FrontendOptions opts;
     opts.retainFullTypeGraphs = true;
     opts.runLintChecks = false;
-    g_frontend->check("main", opts);
+    g_frontend->check(fileName, opts);
     
-    Luau::SourceModule* sourceModule = g_frontend->getSourceModule("main");
+    Luau::SourceModule* sourceModule = g_frontend->getSourceModule(fileName);
     
     // Resolve the checked module regardless of solver/forAutocomplete mode.
     // Prefer moduleResolver, then fall back to moduleResolverForAutocomplete.
-    Luau::ModulePtr module = g_frontend->moduleResolver.getModule("main");
+    Luau::ModulePtr module = g_frontend->moduleResolver.getModule(fileName);
     if (!module)
-        module = g_frontend->moduleResolverForAutocomplete.getModule("main");
+        module = g_frontend->moduleResolverForAutocomplete.getModule(fileName);
     
     if (!sourceModule || !module) {
         return setResult("{\"content\":null}");

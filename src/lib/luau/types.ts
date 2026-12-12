@@ -81,12 +81,13 @@ export interface LuauWasmModule {
   ccall(name: 'luau_clear_sources', returnType: null, argTypes: [], args: []): void;
   
   // Analysis
-  ccall(name: 'luau_get_diagnostics', returnType: 'string', argTypes: ['string'], args: [string]): string;
-  ccall(name: 'luau_autocomplete', returnType: 'string', argTypes: ['string', 'number', 'number'], args: [string, number, number]): string;
-  ccall(name: 'luau_hover', returnType: 'string', argTypes: ['string', 'number', 'number'], args: [string, number, number]): string;
+  ccall(name: 'luau_get_diagnostics', returnType: 'string', argTypes: ['string', 'string'], args: [string, string]): string;
+  ccall(name: 'luau_autocomplete', returnType: 'string', argTypes: ['string', 'number', 'number', 'string'], args: [string, number, number, string]): string;
+  ccall(name: 'luau_hover', returnType: 'string', argTypes: ['string', 'number', 'number', 'string'], args: [string, number, number, string]): string;
   ccall(name: 'luau_signature_help', returnType: 'string', argTypes: ['string', 'number', 'number'], args: [string, number, number]): string;
   ccall(name: 'luau_get_lints', returnType: 'string', argTypes: [], args: []): string;
     
+  ccall(name: 'luau_set_alias', returnType: null, argTypes: ['string', 'string'], args: [string, string]): void;
   // Configuration
   ccall(name: 'luau_set_mode', returnType: null, argTypes: ['number'], args: [number]): void;
   ccall(name: 'luau_set_solver', returnType: null, argTypes: ['boolean'], args: [boolean]): void;

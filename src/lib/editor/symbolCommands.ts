@@ -1,3 +1,4 @@
+import { LUAURC, readConfig } from '../luau/luaurc';
 import { EditorView, keymap, showDialog } from '@codemirror/view';
 import { Prec } from '@codemirror/state';
 import { get } from 'svelte/store';
@@ -12,6 +13,8 @@ type Hit = { file: string; line: number; column: number; name: string; key: stri
 
 async function indexProject(documents: Documents) {
   const records = await collectSymbols(documents);
+  const config = readConfig(documents[LUAURC], Object.keys(documents));
+  const aliases = new Map([...config.aliases].map(([key, path]) => [key.toLowerCase(), path]));
   const hits: Hit[] = [];
   for (const [file, entries] of Object.entries(records)) {
     const lines = documents[file].split('\n');
@@ -26,9 +29,22 @@ async function indexProject(documents: Documents) {
       } else if (key.startsWith('import:')) {
         const module = key === 'import:' + name;
         const spec = module ? name : key.slice(7, -name.length - 1);
-        if (!spec.startsWith('./')) continue;
-        const base = spec.slice(2);
-        source = Object.hasOwn(documents, base) ? base : base + '.luau';
+        const segments = spec.split('/');
+        const parts = file.split('/').slice(0, -1);
+        if (spec.startsWith('@')) {
+          const directory = aliases.get(segments.shift()!.slice(1).toLowerCase());
+          if (directory === undefined) continue;
+          parts.length = 0;
+          parts.push(...directory.split('/').filter(Boolean));
+        } else if (!spec.startsWith('./') && !spec.startsWith('../')) continue;
+        for (const part of segments) {
+          if (part === '..') {
+            if (!parts.length) { parts.push('..'); break; }
+            parts.pop();
+          } else if (part && part !== '.') parts.push(part);
+        }
+        const base = parts.join('/');
+        source = [base, base + '.luau', base + '.lua'].find(name => Object.hasOwn(documents, name)) ?? '';
         if (!Object.hasOwn(records, source)) continue;
         if (module) path = source;
         else if (key.endsWith('#' + name)) binding = 'export:' + name;

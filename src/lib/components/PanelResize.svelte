@@ -1,6 +1,7 @@
 <script lang="ts">
-  let { label, width = $bindable(), height = $bindable() }: {
+  let { label, left = false, width = $bindable(), height = $bindable() }: {
     label: string;
+    left?: boolean;
     width?: string;
     height?: string;
   } = $props();
@@ -34,12 +35,12 @@
   function moveResize(event: PointerEvent) {
     if (drag?.pointerId !== event.pointerId) return;
     const { vertical, start, size } = drag;
-    resize(size + start - (vertical ? event.clientY : event.clientX), vertical);
+    resize(size + (left ? event.clientX - start : start - (vertical ? event.clientY : event.clientX)), vertical);
   }
 
   function resizeWithKeys(event: KeyboardEvent) {
     const vertical = matchMedia('(max-width: 767px)').matches;
-    const [grow, shrink] = vertical ? ['ArrowUp', 'ArrowDown'] : ['ArrowLeft', 'ArrowRight'];
+    const [grow, shrink] = vertical ? ['ArrowUp', 'ArrowDown'] : left ? ['ArrowRight', 'ArrowLeft'] : ['ArrowLeft', 'ArrowRight'];
     if (event.key !== grow && event.key !== shrink) return;
     event.preventDefault();
     resize(panelSize(vertical) + (event.key === grow ? 24 : -24), vertical);
@@ -48,6 +49,7 @@
 
 <button
   type="button"
+  class:left
   bind:this={handle}
   aria-label={label}
   onpointerdown={startResize}
@@ -65,6 +67,8 @@
     cursor: col-resize;
     touch-action: none;
   }
+
+  button.left { inset: 0 -6px 0 auto; }
 
   button::after {
     content: '';

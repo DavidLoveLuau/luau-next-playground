@@ -1,20 +1,41 @@
 <script lang="ts">
+  import { LUAURC, configTemplate } from '$lib/luau/luaurc';
   import { GLOBALS_FILE } from '$lib/luau/definitions';
   import Button from '$lib/components/Button.svelte';
   import { Icon, type IconName } from '$lib/icons';
   import ConfigPopover from '$lib/components/ConfigPopover.svelte';
   import EmbedPopover from '$lib/components/EmbedPopover.svelte';
   import CodeActions from '$lib/components/CodeActions.svelte';
-  import { files, activeFile, addFile, removeFile, setActiveFile, renameFile } from '$lib/stores/playground';
+  import { files, activeFile, addFile, tabs, closeTab, validPath, setActiveFile, renameFile } from '$lib/stores/playground';
   import { showBytecode, toggleBytecode } from '$lib/stores/settings';
   import { toggleTheme, themeMode } from '$lib/utils/theme';
   import { sharePlayground } from '$lib/utils/share';
   import { isEmbed, embedExpandId, embedHostReady, embedControls } from '$lib/stores/embed';
 
+  let { filesOpen = $bindable(false) }: { filesOpen?: boolean } = $props();
+
   let config = $state<ConfigPopover>();
   export function openFlags() {
     config?.openFlags();
   }
+
+  let tabStrip = $state<HTMLDivElement>();
+  const duplicateNames = $derived.by(() => {
+    const seen = new Set<string>();
+    const duplicates = new Set<string>();
+    for (const path of $tabs) {
+      const name = path.slice(path.lastIndexOf('/') + 1);
+      if (seen.has(name)) duplicates.add(name);
+      seen.add(name);
+    }
+    return duplicates;
+  });
+
+  $effect(() => {
+    if ($activeFile && $tabs.length) {
+      tabStrip?.querySelector('.current')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    }
+  });
 
   let globalButton = $state<HTMLButtonElement>();
   let newFileName = $state('');
@@ -33,9 +54,10 @@
     if (!isCreatingFile) return;
     const trimmed = newFileName.trim();
     if (trimmed) {
-      const name = trimmed.endsWith('.luau') ? trimmed : `${trimmed}.luau`;
+      const name = trimmed === LUAURC || trimmed.endsWith('.luau') ? trimmed : `${trimmed}.luau`;
       if (Object.hasOwn($files, name)) setActiveFile(name);
-      else addFile(name, name === GLOBALS_FILE ? '-- Use export type to share types across files.\n' : '-- New file\n');
+      else if (!validPath(name)) alert("Invalid file path");
+      else addFile(name, name === LUAURC ? configTemplate : name === GLOBALS_FILE ? '-- Use export type to share types across files.\n' : '-- New file\n');
     }
     newFileName = '';
     isCreatingFile = false;
@@ -58,9 +80,10 @@
     
     const trimmed = editValue.trim();
     if (trimmed) {
-      const newName = trimmed.endsWith('.luau') ? trimmed : `${trimmed}.luau`;
+      const newName = trimmed === LUAURC || trimmed.endsWith('.luau') ? trimmed : `${trimmed}.luau`;
       if (newName !== originalName) {
-        renameFile(originalName, newName);
+        if (validPath(newName, originalName)) renameFile(originalName, newName);
+        else alert("Invalid path or file already exists");
       }
     }
     editingFileName = null;
@@ -107,8 +130,16 @@
   <div class="absolute bottom-0 left-0 right-0 h-px bg-(--border-color)"></div>
   
   <!-- File tabs - scrollable on mobile -->
-  <div class="tabs flex items-end gap-0.5 flex-1 overflow-x-auto overflow-y-hidden scrollbar-hide">
-    {#each Object.keys($files) as fileName}
+  <div bind:this={tabStrip} class="tabs flex items-end gap-0.5 flex-1 overflow-x-auto overflow-y-hidden scrollbar-hide">
+    {#if !$isEmbed}
+      <button id="files-toggle" title="Files" aria-label="Files" aria-expanded={filesOpen}
+        onclick={() => filesOpen = !filesOpen}>
+        <Icon name="folder" size={18} />
+        <span class="rotate-90"><Icon name="chevronRight" size={12} /></span>
+      </button>
+    {/if}
+    {#each $tabs as fileName (fileName)}
+      {@const shortName = fileName.slice(fileName.lastIndexOf('/') + 1)}
       <div
         class:current={$activeFile === fileName}
         class="file group relative flex items-center gap-1 px-2 sm:px-3 py-1.5 text-sm leading-5 rounded-t-md transition-colors cursor-pointer shrink-0 select-none border-t border-x
@@ -117,6 +148,7 @@
             : 'text-(--text-secondary) hover:bg-(--bg-tertiary) border-transparent -mb-px'}"
         role="button"
         tabindex="0"
+        title={fileName}
         aria-label="Switch to {fileName}"
         onclick={() => editingFileName !== fileName && setActiveFile(fileName)}
         onkeydown={(e) => e.key === 'Enter' && editingFileName !== fileName && setActiveFile(fileName)}
@@ -145,12 +177,15 @@
           {#if !$isEmbed}
             <Icon name="cube" size={17} class="text-(--accent)" />
           {/if}
-          <span class="truncate max-w-20 sm:max-w-30">{fileName}</span>
+          <span class="truncate max-w-20 sm:max-w-30">{shortName}</span>
+          {#if duplicateNames.has(shortName)}
+            <span class="truncate max-w-24 text-xs text-(--text-secondary)">{fileName.slice(0, -shortName.length) || './'}</span>
+          {/if}
         {/if}
-        {#if Object.keys($files).length > 1 && !$isEmbed && editingFileName !== fileName}
+        {#if $tabs.length > 1 && !$isEmbed && editingFileName !== fileName}
           <button
             class="opacity-0 group-hover:opacity-100 focus:opacity-100 hover:text-error-500 ml-1 p-1 -m-1 cursor-pointer"
-            onclick={(e) => { e.stopPropagation(); removeFile(fileName); }}
+            onclick={(e) => { e.stopPropagation(); closeTab(fileName); }}
             aria-label="Close tab"
           >
             <Icon name="x" size={16} />
@@ -168,7 +203,7 @@
             : 'mx-1.5 size-6 rounded-md text-(--text-secondary) hover:bg-(--bg-tertiary)'}"
         role="button"
         tabindex="0"
-        aria-label="Add new file"
+        aria-label="Add new file" title="Add file or path (Shared/Score)"
         onclick={(e) => { e.stopPropagation(); startCreatingFile(); }}
         onkeydown={(e) => { if (e.key === 'Enter' && !isCreatingFile) startCreatingFile(); }}
       >
@@ -176,7 +211,7 @@
           <input
             type="text"
             class="w-20 sm:w-24 text-sm bg-transparent text-inherit placeholder:opacity-50 focus:outline-none caret-(--accent)"
-            placeholder="filename"
+            placeholder="filename" title="Use a path to create folders, e.g. Shared/Score"
             bind:value={newFileName}
             use:focusInput
             onblur={(e) => { if (!globalButton || e.relatedTarget !== globalButton) handleAddFile(); }}
@@ -193,6 +228,14 @@
           <span class="h-5 flex items-center"><Icon name="plus" size={16} /></span>
         {/if}
       </div>
+      {#if isCreatingFile && !newFileName && !Object.hasOwn($files, LUAURC)}
+        <button
+          class="shrink-0 px-2 text-sm text-(--accent) hover:underline"
+          title="Create .luaurc"
+          onmousedown={(e) => e.preventDefault()}
+          onclick={() => { newFileName = LUAURC; handleAddFile(); }}
+        >.luaurc</button>
+      {/if}
       {#if isCreatingFile && !newFileName && !Object.hasOwn($files, GLOBALS_FILE)}
         <button
           bind:this={globalButton}
@@ -254,6 +297,29 @@
 </header>
 
 <style>
+  #files-toggle {
+    position: sticky;
+    left: 0;
+    z-index: 15;
+    flex: none;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 4px;
+    width: 52px;
+    height: 100%;
+    background: var(--bg-secondary);
+    color: var(--text-secondary);
+    border-right: 1px solid var(--border-color);
+    cursor: pointer;
+  }
+  #files-toggle:hover, #files-toggle[aria-expanded=true] {
+    background: var(--bg-editor);
+    color: var(--accent);
+  }
+  #files-toggle[aria-expanded=true] { box-shadow: inset 0 2px var(--accent); }
+  #files-toggle[aria-expanded=true] span { transform: rotate(180deg); }
+
   .playground {
     flex-direction: column-reverse;
     align-items: stretch;
@@ -271,6 +337,7 @@
   }
 
   .playground .tabs {
+    scroll-padding-left: 52px;
     flex: none;
     height: var(--tabs-height);
     align-items: center;
