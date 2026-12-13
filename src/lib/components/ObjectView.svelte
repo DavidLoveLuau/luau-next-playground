@@ -1,5 +1,5 @@
 <script lang="ts">
-  import type { LuauValue } from "$lib/utils/output";
+  import { formatKey, getPrimitiveText, type LuauValue } from "$lib/utils/output";
   import { Icon } from "$lib/icons";
   import ObjectView from "./ObjectView.svelte";
 
@@ -37,59 +37,12 @@
   const indentStr = $derived("  ".repeat(indent));
   const nextIndentStr = $derived("  ".repeat(indent + 1));
 
-  function formatKey(key: string): string {
-    if (/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(key)) {
-      return key;
-    }
-    return `[${JSON.stringify(key)}]`;
-  }
-
   function getPreview(): string {
     if (value.type !== "table" || isEmpty) return "";
     const count = entries.length;
     return isArray
       ? `${count} item${count !== 1 ? "s" : ""}`
       : `${count} field${count !== 1 ? "s" : ""}`;
-  }
-
-  function formatVectorComponent(v: number | string): string {
-    if (typeof v === "string") return v; // inf, -inf, nan
-    // Show clean integers, otherwise limit decimals
-    if (Number.isInteger(v)) return String(v);
-    return v.toFixed(4).replace(/\.?0+$/, "");
-  }
-
-  function getPrimitiveText(): string {
-    switch (value.type) {
-      case "nil":
-        return "nil";
-      case "boolean":
-        return String(value.value);
-      case "number":
-        // Handle special float values (inf, -inf, nan) which are serialized as strings
-        if (typeof value.value === "string") {
-          return value.value;
-        }
-        return String(value.value);
-      case "string":
-        return isTopLevel && keyName === undefined
-          ? String(value.value)
-          : `"${value.value}"`;
-      case "function":
-        return "<function>";
-      case "userdata":
-        return "<userdata>";
-      case "thread":
-        return "<thread>";
-      case "circular":
-        return "<circular>";
-      case "vector":
-        return `vector(${value.value.map(formatVectorComponent).join(", ")})`;
-      case "buffer":
-        return `<buffer: ${value.size} bytes>`;
-      default:
-        return "?";
-    }
   }
 
   function getPrimitiveClass(): string {
@@ -140,7 +93,7 @@
             indent={indent + 1}
           />,{"\n"}{/each}{indentStr}{"}"}{/if}{:else}{"{}"}{/if}{:else}{#if keyName}<span
         class="ov-key">{formatKey(keyName)}</span
-      >{" = "}{/if}<span class={getPrimitiveClass()}>{getPrimitiveText()}</span
+      >{" = "}{/if}<span class={getPrimitiveClass()}>{getPrimitiveText(value, isTopLevel && keyName === undefined)}</span
     >{/if}</span
 >
 

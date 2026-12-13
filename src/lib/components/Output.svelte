@@ -22,14 +22,14 @@
   async function copyPanel() {
     if (!content) return;
     try {
-      await navigator.clipboard.writeText(content.innerText);
+      await navigator.clipboard.writeText(active === 'Output' ? formatOutput($output) : content.innerText);
       copyMessage = 'Copied';
     } catch {
       copyMessage = 'Copy failed';
     }
   }
   import { Icon } from '$lib/icons';
-  import { formatTime, isStackTraceLine, formatStackLine, problemLocation, type OutputLine } from '$lib/utils/output';
+  import { formatOutput, formatTime, isStackTraceLine, formatStackLine, problemLocation, type OutputLine } from '$lib/utils/output';
   import ObjectView from './ObjectView.svelte';
 
   function goToProblem({ file, line, byteColumn }: NonNullable<OutputLine['location']>) {

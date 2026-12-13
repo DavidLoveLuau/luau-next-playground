@@ -288,7 +288,7 @@ export async function runCode() {
   if ([LUAURC, GLOBALS_FILE].includes(runFile)) return checkCode();
   const id = startAction('execution');
   const fileName = runFile;
-  appendOutput({ type: 'log', text: 'Running ' + fileName + '...' });
+  appendOutput({ type: 'log', isHeader: true, text: 'Running ' + fileName + '...' });
 
   try {
     const input = get(scriptInput);
@@ -312,7 +312,7 @@ export async function checkCode() {
   if (!get(activeFile)) return;
   const id = startAction('analysis');
   const fileName = get(activeFile);
-  appendOutput({ type: 'log', text: 'Type checking ' + fileName + '...' });
+  appendOutput({ type: 'log', isHeader: true, text: 'Type checking ' + fileName + '...' });
 
   try {
     const { diagnostics, elapsed } = await readDiagnostics(getActiveFileContent(), true);

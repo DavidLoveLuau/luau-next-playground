@@ -185,6 +185,19 @@ try {
     await check.click();
     await output.getByText('✓ No type errors found', { exact: true }).waitFor();
 
+    await page.evaluate(() => Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText: async text => { window.copiedPanel = text; } },
+    }));
+    await edit('print("Running example...")\nprint(true)\nprint({{value = 123}, {kind = "plus"}})');
+    await run.click();
+    await output.getByText('Running example...', { exact: true }).waitFor();
+    await output.getByRole('button', { name: 'Copy panel' }).click();
+    assert.equal(await page.evaluate(() => window.copiedPanel), [
+      'Running example...', 'true', '{', '  {', '    value = 123,', '  },',
+      '  {', '    kind = "plus",', '  },', '}',
+    ].join('\n'));
+
     const inputExample = [
       '--!strict',
       'local io = require("@std/io")',
@@ -210,10 +223,6 @@ try {
     await output.getByText('✓ No type errors found', { exact: true }).waitFor();
     await panelButton('Problems').click();
     await output.getByText('No problems found').waitFor();
-    await page.evaluate(() => Object.defineProperty(navigator, 'clipboard', {
-      configurable: true,
-      value: { writeText: async text => { window.copiedPanel = text; } },
-    }));
     await panelButton('Copy panel').click();
     await output.getByText('Copied').waitFor({state: 'attached'});
     assert.equal(await page.evaluate(() => window.copiedPanel), 'No problems found');

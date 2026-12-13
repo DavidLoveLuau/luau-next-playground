@@ -23,6 +23,7 @@ export type LuauValue =
 export interface OutputLine {
   type: 'log' | 'error' | 'warn';
   text: string;
+  isHeader?: boolean;
   values?: LuauValue[];
   location?: { file: string; line: number; byteColumn: number };
 }
@@ -73,3 +74,69 @@ export function formatStackLine(text: string): string {
   return text;
 }
 
+export function formatKey(key: string): string {
+  if (/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(key)) {
+    return key;
+  }
+  return `[${JSON.stringify(key)}]`;
+}
+
+function formatVectorComponent(v: number | string): string {
+  if (typeof v === "string") return v; // inf, -inf, nan
+  // Show clean integers, otherwise limit decimals
+  if (Number.isInteger(v)) return String(v);
+  return v.toFixed(4).replace(/\.?0+$/, "");
+}
+
+export function getPrimitiveText(value: LuauValue, isTopLevel: boolean): string {
+  switch (value.type) {
+    case "nil":
+      return "nil";
+    case "boolean":
+      return String(value.value);
+    case "number":
+      // Handle special float values (inf, -inf, nan) which are serialized as strings
+      if (typeof value.value === "string") {
+        return value.value;
+      }
+      return String(value.value);
+    case "string":
+      return isTopLevel
+        ? String(value.value)
+        : `"${value.value}"`;
+    case "function":
+      return "<function>";
+    case "userdata":
+      return "<userdata>";
+    case "thread":
+      return "<thread>";
+    case "circular":
+      return "<circular>";
+    case "vector":
+      return `vector(${value.value.map(formatVectorComponent).join(", ")})`;
+    case "buffer":
+      return `<buffer: ${value.size} bytes>`;
+    default:
+      return "?";
+  }
+}
+
+function formatValue(value: LuauValue, indent = ''): string {
+  if (value.type !== 'table') return getPrimitiveText(value, indent === '');
+  const entries = Object.entries<LuauValue>(value.value);
+  if (!entries.length) return '{}';
+
+  const next = indent + '  ';
+  const rows = entries.map(([key, child]) => {
+    const prefix = value.isArray ? '' : formatKey(key) + ' = ';
+    return next + prefix + formatValue(child, next) + ',';
+  });
+  return ['{', ...rows, indent + '}'].join('\n');
+}
+
+export function formatOutput(lines: OutputLine[]): string {
+  return lines.filter(line => !line.isHeader).map(line => {
+    if (line.values?.length) return line.values.map(value => formatValue(value)).join('\t');
+    return line.type === 'error' ? formatStackLine(line.text) : line.text;
+  }).join('\n');
+}
