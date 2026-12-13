@@ -370,3 +370,35 @@ body:not(.embed-mode) .cm-editor .cm-scroller {
   .cm-symbol-dialog input { max-width: 100%; }
   .cm-editor .cm-symbol-dialog .cm-dialog-close { align-self: end; }
 }
+
+.cm-luau-hover {
+  max-width: min(560px, 85vw);
+  background: var(--bg-secondary);
+  color: var(--text-primary);
+}
+.cm-luau-hover code {
+  display: block;
+  padding: 10px 14px;
+  max-height: 45vh;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font: 13px/1.5 var(--font-mono);
+  user-select: text;
+}
+.cm-luau-hover > div {
+  padding: 4px 6px;
+  border-bottom: 1px solid var(--border-color);
+}
+.cm-luau-hover button {
+  padding: 3px 8px;
+  color: var(--text-secondary);
+  font-size: 12px;
+  cursor: pointer;
+}
+.cm-luau-hover button:hover,
+.cm-luau-hover button[aria-pressed=true] {
+  color: var(--accent);
+  background: var(--bg-tertiary);
+  border-radius: 4px;
+}

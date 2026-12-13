@@ -320,83 +320,58 @@ function createLuauAutocomplete(): Extension[] {
  */
 function createLuauHover() {
   return hoverTooltip(async (view, pos, side): Promise<Tooltip | null> => {
-    const code = view.state.doc.toString();
-    
-    // Convert position to line/column
-    const line = view.state.doc.lineAt(pos);
-    const lineNum = line.number - 1; // 0-indexed
-    const col = pos - line.from;
-    
-    try {
-      const content = await getHover(code, lineNum, col);
-      
-      if (!content) {
-        return null;
-      }
-      
-      // Precompute highlighted HTML if the content is a fenced luau block
-      let highlighted: string | null = null;
-      const codeBlockMatch = content ? content.match(/```luau\n([\s\S]*?)\n```/) : null;
-      if (codeBlockMatch) {
-        highlighted = await highlightLuauHtml(codeBlockMatch[1]);
-      }
+    const doc = view.state.doc;
+    const at = side < 0 ? pos - 1 : pos;
+    if (at < 0 || !/\w/.test(doc.sliceString(at, at + 1))) return null;
+    const word = view.state.wordAt(at);
+    if (!word) return null;
+    const line = doc.lineAt(at);
+    const col = new TextEncoder().encode(doc.sliceString(line.from, at)).length;
+    const result = await getHover(doc.toString(), line.number - 1, col);
+    if (!result?.content || view.state.doc !== doc) return null;
 
-      return {
-        pos,
-        above: true,
-        create(): { dom: HTMLElement } {
-          const dom = document.createElement('div');
-          dom.className = 'cm-luau-hover';
-          dom.style.cssText = `
-            background: transparent;
-            border: none;
-            padding: 0;
-            max-width: 450px;
-            font-size: 13px;
-            font-family: var(--font-mono);
-            line-height: 1.5;
-            overflow: hidden;
-          `;
-          
-          // Render code block with syntax highlighting
-          if (highlighted) {
-            // Type info section
-            const codeWrapper = document.createElement('div');
-            codeWrapper.style.cssText = `
-              padding: 10px 14px;
-              background: var(--bg-secondary);
-              // border-left: 3px solid var(--accent);
-            `;
-            const code = document.createElement('code');
-            code.innerHTML = highlighted;
-            code.style.cssText = `
-              color: var(--text-primary);
-              white-space: pre-wrap;
-            `;
-            codeWrapper.appendChild(code);
-            dom.appendChild(codeWrapper);
-          } else {
-            const textWrapper = document.createElement('div');
-            textWrapper.style.cssText = `
-              padding: 10px 14px;
-              background: var(--bg-secondary);
-              // border-left: 3px solid var(--accent);
-              color: var(--text-primary);
-              white-space: pre-wrap;
-            `;
-            textWrapper.textContent = content;
-            dom.appendChild(textWrapper);
-          }
-          
-          return { dom };
-        },
-      };
-    } catch (error) {
-      console.error('[Luau Hover] Error:', error);
-      return null;
-    }
+    const modes = [
+      ['Type', result.content],
+      ['Expanded', result.expanded],
+      ['Declaration', result.declaration],
+    ] as const;
+    const snippets = await Promise.all(modes.map(async ([label, text]) =>
+      text && { label, html: await highlightLuauHtml(text) }
+    ));
+    return {
+      pos: word.from,
+      end: word.to,
+      above: false,
+      create() {
+        const dom = document.createElement('div');
+        dom.className = 'cm-luau-hover';
+        const code = document.createElement('code');
+        const controls = document.createElement('div');
+        for (const snippet of snippets) {
+          if (!snippet) continue;
+          const button = document.createElement('button');
+          button.type = 'button';
+          button.textContent = snippet.label;
+          button.setAttribute('aria-pressed', String(snippet.label === 'Type'));
+          if (snippet.label === 'Type') code.innerHTML = snippet.html;
+          button.onmousedown = event => event.preventDefault();
+          button.onclick = () => {
+            for (const child of controls.children)
+              child.setAttribute('aria-pressed', String(child === button));
+            code.innerHTML = snippet.html;
+            view.requestMeasure();
+          };
+          controls.appendChild(button);
+        }
+        if (controls.childElementCount > 1) dom.appendChild(controls);
+        dom.appendChild(code);
+        return { dom };
+      },
+    };
   }, {
-    hoverTime: 150,
+    hideOn: transaction => transaction.docChanged,
+    // CodeMirror uses hoverTime || 300. A positive fraction schedules a zero-ms timer.
+    hoverTime: Number.EPSILON,
   });
 }
 

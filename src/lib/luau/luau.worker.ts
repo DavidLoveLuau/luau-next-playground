@@ -148,8 +148,8 @@ async function handle(request: Exclude<WorkerRequest, { type: 'init' }>, request
       return { type: request.type, result: JSON.parse(result) };
     }
     case 'hover': {
-      const result = wasm.ccall('luau_hover', 'string', ['string', 'number', 'number', 'string'],
-        [request.code, request.line, request.col, request.fileName]);
+      const result = wasm.ccall('luau_hover', 'string', ['string', 'number', 'number', 'string', 'string'],
+        [request.code, request.line, request.col, request.fileName, request.sources[GLOBALS_FILE] ?? '']);
       return { type: request.type, result: JSON.parse(result) };
     }
     case 'symbols': {

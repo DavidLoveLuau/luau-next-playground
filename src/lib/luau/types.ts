@@ -46,6 +46,8 @@ export interface AutocompleteResult {
 
 export interface HoverResult {
   content: string | null;
+  expanded?: string;
+  declaration?: string;
 }
 
 export interface SignatureResult {
@@ -83,7 +85,7 @@ export interface LuauWasmModule {
   // Analysis
   ccall(name: 'luau_get_diagnostics', returnType: 'string', argTypes: ['string', 'string'], args: [string, string]): string;
   ccall(name: 'luau_autocomplete', returnType: 'string', argTypes: ['string', 'number', 'number', 'string'], args: [string, number, number, string]): string;
-  ccall(name: 'luau_hover', returnType: 'string', argTypes: ['string', 'number', 'number', 'string'], args: [string, number, number, string]): string;
+  ccall(name: 'luau_hover', returnType: 'string', argTypes: ['string', 'number', 'number', 'string', 'string'], args: [string, number, number, string, string]): string;
   ccall(name: 'luau_signature_help', returnType: 'string', argTypes: ['string', 'number', 'number'], args: [string, number, number]): string;
   ccall(name: 'luau_get_lints', returnType: 'string', argTypes: [], args: []): string;
     

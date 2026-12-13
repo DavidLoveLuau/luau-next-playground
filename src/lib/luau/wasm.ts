@@ -8,7 +8,7 @@ import {
 import { settings, type PlaygroundSettings } from '$lib/stores/settings';
 import { fflagCatalog, serializedFFlags } from '$lib/stores/fflags';
 import { isEmbed } from '$lib/stores/embed';
-import type { LuauDiagnostic, LuauCompletion, LuauLint } from './types';
+import type { HoverResult, LuauDiagnostic, LuauCompletion, LuauLint } from './types';
 import type { StdinReply, StdinRequest, WorkerRequest, WorkerResponse } from './luau.worker';
 import LuauWorker from './luau.worker?worker';
 
@@ -245,10 +245,10 @@ export async function getAutocomplete(code: string, line: number, col: number): 
   }
 }
 
-export async function getHover(code: string, line: number, col: number): Promise<string | null> {
+export async function getHover(code: string, line: number, col: number): Promise<HoverResult | null> {
   try {
     const { result } = await request('analysis', { type: 'hover', fileName: get(activeFile), code, line, col, sources: getAllFiles() });
-    return result.content;
+    return result;
   } catch (error) {
     reportAnalysisError(error);
     return null;

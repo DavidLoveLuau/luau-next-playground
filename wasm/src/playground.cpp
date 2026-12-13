@@ -1206,6 +1206,9 @@ namespace diagnostic {
 // Global analysis state
 static std::unique_ptr<PlaygroundFileResolver> g_fileResolver;
 static std::unique_ptr<PlaygroundConfigResolver> g_configResolver;
+// Exported type functions reference AST nodes owned by the definition files.
+static std::optional<Luau::LoadDefinitionFileResult> g_definitions;
+static std::optional<Luau::LoadDefinitionFileResult> g_completionDefinitions;
 static std::unique_ptr<Luau::Frontend> g_frontend;
 
 // Global configuration
@@ -1329,7 +1332,8 @@ static void ensureAnalysisInit(const char* definitions = "", std::ostringstream*
         const char* name = "globals.d.luau";
         auto result = g_frontend->loadDefinitionFile(globals, globals.globalScope, definitions, name, false);
         if (result.success) {
-            g_frontend->loadDefinitionFile(completion, completion.globalScope, definitions, name, false, true);
+            g_definitions.emplace(std::move(result));
+            g_completionDefinitions.emplace(g_frontend->loadDefinitionFile(completion, completion.globalScope, definitions, name, false, true));
         } else {
             bool first = true;
             auto report = [&](const Luau::TypeError& error) {
@@ -1351,6 +1355,8 @@ static void ensureAnalysisInit(const char* definitions = "", std::ostringstream*
 // Definitions persist in the global arenas even after Frontend::clear().
 EXPORT const char* luau_set_definitions(const char* source) {
     g_frontend.reset();
+    g_definitions.reset();
+    g_completionDefinitions.reset();
     std::ostringstream errors;
     errors << "[";
     ensureAnalysisInit(source, &errors);
@@ -1607,7 +1613,52 @@ EXPORT const char* luau_autocomplete(const char* code, int line, int col, const 
  * Get hover information at position.
  * Returns: { "content": string | null }
  */
-EXPORT const char* luau_hover(const char* code, int line, int col, const char* fileName) {
+// Luau locations use UTF-8 byte columns.
+static std::string hoverSource(std::string_view source, Luau::Location location) {
+    auto offset = [&](Luau::Position p) {
+        size_t i = 0;
+        for (unsigned line = 0; line < p.line; ++line) {
+            i = source.find('\n', i);
+            if (i == source.npos) return source.size();
+            ++i;
+        }
+        return std::min(source.size(), i + p.column);
+    };
+    size_t start = offset(location.begin);
+    return std::string(source.substr(start, offset(location.end) - start));
+}
+
+static std::string hoverDeclaration(Luau::ScopePtr scope, const Luau::AstTypeReference& ref,
+                                    std::string file, const char* globals) {
+    if (ref.prefix) {
+        while (scope && !scope->importedModules.count(ref.prefix->value))
+            scope = scope->parent;
+        if (!scope) return {};
+        file = scope->importedModules.at(ref.prefix->value);
+        auto imported = g_frontend->moduleResolver.getModule(file);
+        if (!imported) return {};
+        scope = imported->getModuleScope();
+    }
+    for (; scope && scope != g_frontend->globals.globalScope; scope = scope->parent) {
+        auto loc = scope->typeAliasLocations.find(ref.name.value);
+        if (loc != scope->typeAliasLocations.end()) {
+            auto source = g_fileResolver->sources.find(file);
+            if (source != g_fileResolver->sources.end())
+                return hoverSource(source->second, loc->second);
+        }
+    }
+    if (!ref.prefix && g_definitions) {
+        for (auto stat : g_definitions->sourceModule.root->body) {
+            if (auto alias = stat->as<Luau::AstStatTypeAlias>(); alias && alias->name == ref.name.value)
+                return hoverSource(globals, alias->location);
+            if (auto fn = stat->as<Luau::AstStatTypeFunction>(); fn && fn->name == ref.name.value)
+                return hoverSource(globals, fn->location);
+        }
+    }
+    return {};
+}
+
+EXPORT const char* luau_hover(const char* code, int line, int col, const char* fileName, const char* globals) {
     ensureAnalysisInit();
     
     g_fileResolver->sources[fileName] = code;
@@ -1631,65 +1682,69 @@ EXPORT const char* luau_hover(const char* code, int line, int col, const char* f
     }
     
     Luau::Position position{static_cast<unsigned int>(line), static_cast<unsigned int>(col)};
-    Luau::ExprOrLocal exprOrLocal = Luau::findExprOrLocalAtPosition(*sourceModule, position);
-    
-    std::string typeStr;
-    std::string name;
-    
-    // Derive a readable name if available (works for both expr and local)
-    if (auto maybeName = exprOrLocal.getName())
-    {
-        if (maybeName->value)
-            name = std::string(maybeName->value);
+    using namespace Luau;
+    auto scope = findScopeAtPosition(*module, position);
+    auto path = findAstAncestryOfPosition(*sourceModule, position, true);
+    constexpr auto empty = "{\"content\":null}";
+    if (!scope || path.empty()) return setResult(empty);
+    auto node = path.back();
+    std::optional<TypeId> type;
+    std::string prefix, declaration;
+    if (auto alias = node->as<AstStatTypeAlias>(); alias && alias->nameLocation.contains(position)) {
+        if (auto fun = scope->lookupType(alias->name.value))
+            type = fun->type;
+        declaration = hoverSource(code, alias->location);
+        auto header = hoverSource(code, {alias->nameLocation.begin, alias->type->location.begin});
+        prefix = "type " + header.substr(0, header.rfind('=') + 1) + " ";
+    } else if (auto ref = node->as<AstTypeReference>()) {
+        if (auto resolved = module->astResolvedTypes.find(ref))
+            type = *resolved;
+        else if (auto fun = ref->prefix ? scope->lookupImportedType(ref->prefix->value, ref->name.value)
+                                        : scope->lookupType(ref->name.value))
+            type = fun->type;
+        declaration = hoverDeclaration(scope, *ref, fileName, globals);
+        if (!declaration.empty())
+            prefix = "type " + hoverSource(code, ref->location) + " = ";
+    } else if (auto table = node->as<AstTypeTable>()) {
+        for (const auto& prop : table->props)
+            if (prop.location.contains(position))
+                if (auto resolved = module->astResolvedTypes.find(prop.type))
+                    type = *resolved;
+    } else {
+        auto target = findExprOrLocalAtPosition(*sourceModule, position);
+        auto local = target.getLocal();
+        if (local) type = scope->lookup(Symbol(local));
+        if (!type) type = findTypeAtPosition(*module, *sourceModule, position);
+        if (!type) type = findExpectedTypeAtPosition(*module, *sourceModule, position);
+        if (auto expr = node->as<AstExprLocal>())
+            local = expr->local;
+        if (local)
+            prefix = std::string(local->isConst ? "const " : "local ") + local->name.value + ": ";
+        else if (auto global = node->as<AstExprGlobal>())
+            prefix = std::string("type ") + global->name.value + " = ";
+        // luau-lsp Hover.cpp displays only the inferred type for a property access.
     }
-    
-    // Prefer local binding types when hovering locals (e.g., parameters, LHS of assignments)
-    if (auto local = exprOrLocal.getLocal())
-    {
-        Luau::Symbol symbol(local);
-        Luau::ScopePtr scope = Luau::findScopeAtPosition(*module, position);
-        while (scope)
-        {
-            auto it = scope->bindings.find(symbol);
-            if (it != scope->bindings.end())
-            {
-                typeStr = Luau::toString(it->second.typeId, Luau::ToStringOptions{true});
-                break;
-            }
-            scope = scope->parent;
-        }
+    if (!type) return setResult(empty);
+    ToStringOptions format{true};
+    format.useLineBreaks = true;
+    format.functionTypeArguments = true;
+    format.hideTableKind = true;
+    format.scope = scope;
+    auto expanded = toString(*type, format);
+    auto content = expanded;
+    // Keep nested aliases compact without changing solver-owned types.
+    if (auto table = get<TableType>(follow(*type))) {
+        TableType root = *table;
+        root.name.reset();
+        Type anonymous{std::move(root)};
+        format.hideTableAliasExpansions = true;
+        content = toString(&anonymous, format);
     }
-
-    // Otherwise (or if binding not found), use the canonical type at position
-    if (typeStr.empty())
-    {
-        if (auto ty = Luau::findTypeAtPosition(*module, *sourceModule, position))
-        {
-            typeStr = Luau::toString(*ty, Luau::ToStringOptions{true});
-        }
-    }
-
-    // Final fallback: show the expected type at position (e.g., from annotations)
-    if (typeStr.empty())
-    {
-        if (auto expected = Luau::findExpectedTypeAtPosition(*module, *sourceModule, position))
-        {
-            typeStr = Luau::toString(*expected, Luau::ToStringOptions{true});
-        }
-    }
-    
-    if (typeStr.empty()) {
-        return setResult("{\"content\":null}");
-    }
-    
-    std::string markdown = "```luau\n";
-    if (!name.empty()) {
-        markdown += name + ": ";
-    }
-    markdown += typeStr + "\n```";
-    
     std::ostringstream json;
-    json << "{\"content\":" << ::json::string(markdown) << "}";
+    json << "{\"content\":" << ::json::string(prefix + content);
+    if (expanded != content) json << ",\"expanded\":" << ::json::string(prefix + expanded);
+    if (!declaration.empty()) json << ",\"declaration\":" << ::json::string(declaration);
+    json << "}";
     return setResult(json.str());
 }
 

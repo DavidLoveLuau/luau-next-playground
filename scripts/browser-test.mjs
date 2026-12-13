@@ -42,6 +42,31 @@ try {
     const output = page.getByRole('region', { name: 'Results' });
     const storageKey = 'luau-next-design-fflags';
 
+    const tip = page.locator('.cm-luau-hover');
+    async function hoverWord(line, word) {
+      await page.mouse.move(1, 1);
+      await tip.waitFor({ state: 'hidden' });
+      const point = await editor.locator('.cm-line').nth(line - 1).evaluate((element, word) => {
+        let offset = element.textContent.indexOf(word);
+        if (offset < 0) throw Error(element.textContent);
+        const nodes = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
+        while (nodes.nextNode()) {
+          const node = nodes.currentNode;
+          if (offset < node.length) {
+            const range = document.createRange();
+            range.setStart(node, offset);
+            range.setEnd(node, offset + 1);
+            const rect = range.getBoundingClientRect();
+            return { x: rect.x + rect.width * 0.3, y: rect.y + rect.height / 2 };
+          }
+          offset -= node.length;
+        }
+      }, word);
+      await page.mouse.move(point.x, point.y);
+      await tip.waitFor();
+      return tip.locator('code').textContent();
+    }
+
     async function edit(source) {
       await editor.focus();
       await editor.press('Control+a');
@@ -141,6 +166,16 @@ try {
     await page.getByRole('button', { name: 'Add new file' }).click();
     await page.getByPlaceholder('filename').fill('helper');
     await page.getByPlaceholder('filename').press('Enter');
+    await edit('export type Inner = { id: number }\nexport type Box<T> = { value: T, inner: Inner }\nreturn {}');
+    await page.getByRole('button', { name: 'Switch to main.luau' }).click();
+    await edit('--!strict\nlocal H = require("./helper")\nlocal x: H.Box<string> = nil :: any');
+    assert.match(await hoverWord(3, 'Box'), /type H\.Box<string> = .*value: string/s);
+    await tip.getByText('Expanded', { exact: true }).click();
+    assert.match(await tip.locator('code').textContent(), /id: number/);
+    await tip.getByText('Declaration', { exact: true }).click();
+    assert.equal(await tip.locator('code').textContent(), 'export type Box<T> = { value: T, inner: Inner }');
+    await page.mouse.move(1, 1);
+    await page.getByRole('button', { name: 'Switch to helper.luau' }).click();
     await edit('return { message = "editor module loaded" }');
     await page.getByRole('button', { name: 'Switch to main.luau' }).click();
     await edit('local helper = require("./helper")\nprint(helper.message)');
@@ -391,8 +426,48 @@ try {
     await check.click();
     await output.getByText('✓ No type errors found', { exact: true }).waitFor();
     await globals.click();
+    for (const field of ['kind', 'category']) {
+      await edit(`export type function readonly(t: type): type
+    local result = types.newtable()
+    for key, property in t:properties() do
+        if property.read then
+            result:setreadproperty(types.singleton("${field}"), property.read)
+        end
+    end
+    return result
+end`);
+      await main.click();
+      await edit(`--!strict
+export type TokenKind = "plus" | "minus" | "divide" | "multiply" | "number" | "string" | "eof"
+export type Token = readonly<{ kind: TokenKind }>
+local token: Token = nil :: any
+print(token.${field})`);
+      await check.click();
+      await output.getByText('✓ No type errors found', { exact: true }).waitFor();
+      const tokenType = await hoverWord(3, 'Token');
+      assert.ok(tokenType.includes('read ' + field + ':'), tokenType);
+      assert.ok(await tip.locator('code span[style]').count());
+      await tip.getByText('Declaration', { exact: true }).click();
+      assert.equal(await tip.locator('code').textContent(), 'export type Token = readonly<{ kind: TokenKind }>');
+      assert.match(await hoverWord(3, 'readonly'), new RegExp('read ' + field + ':'));
+      await tip.getByText('Declaration', { exact: true }).click();
+      assert.match(await tip.locator('code').textContent(), /^export type function readonly\(/);
+      const property = await hoverWord(5, field);
+      assert.deepEqual(property.split(/\s*\|\s*/).map(s => s.trim()).filter(Boolean).sort(),
+        ['"divide"', '"eof"', '"minus"', '"multiply"', '"number"', '"plus"', '"string"']);
+      await page.mouse.move(1, 1);
+      await editor.focus();
+      await editor.press('Control+End');
+      await page.keyboard.insertText('\ntoken.');
+      await editor.press('Control+Space');
+      await page.getByRole('option', { name: new RegExp('^' + field) }).first().waitFor();
+      await editor.press('Escape');
+      await globals.click();
+    }
+    console.log('PASS: hover shows computed read properties, bare unions, imported generics, nested types and declarations');
     await edit('export type Box<T> = Missing');
     await main.click();
+    await edit('--!strict\nlocal x: Box<number> = { value = 42 }\nprint(x.value)');
     await check.click();
     await output.getByText(/globals.d.luau.*Unknown type 'Missing'/).first().waitFor();
     await globals.getByLabel('Close tab').click();
