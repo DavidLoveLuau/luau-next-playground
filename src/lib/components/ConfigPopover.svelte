@@ -24,11 +24,12 @@
   import { getAllLints } from "$lib/luau/wasm";
   import Button from '$lib/components/Button.svelte';
   import { Icon } from '$lib/icons';
+  import EditorSettings from './EditorSettings.svelte';
   import FFlagsSettings from './FFlagsSettings.svelte';
   import { onMount } from 'svelte';
 
   const project = $derived(readConfig($files[LUAURC], Object.keys($files)));
-  let tab = $state<'settings' | 'fflags'>('settings');
+  let tab = $state<'settings' | 'fflags' | 'editor'>('settings');
   let language = $state<'en' | 'ru'>('en');
   const russian = $derived(language === 'ru');
 
@@ -125,18 +126,19 @@
 >
   <div class="space-y-4">
     <nav class="flex gap-1 border-b border-(--border-color)" aria-label={russian ? 'Разделы настроек' : 'Settings sections'}>
-      {#each (['settings', 'fflags'] as const) as section}
+      {#each (['settings', 'editor', 'fflags'] as const) as section}
         <button
           type="button"
           class="settings-tab px-2 py-1.5 text-xs text-(--text-secondary)"
           aria-pressed={tab === section}
           onclick={() => tab = section}
-        >{section === 'fflags' ? 'FFlags' : russian ? 'Настройки' : 'Settings'}</button>
+        >{section === 'fflags' ? 'FFlags' : section === 'editor' ? (russian ? 'Редактор' : 'Editor') : russian ? 'Настройки' : 'Settings'}</button>
       {/each}
     </nav>
     <div hidden={tab !== 'fflags'}>
       <FFlagsSettings {russian} onOpenExample={() => popoverEl.hidePopover()} />
     </div>
+    {#if tab === 'editor'}<EditorSettings {russian} />{/if}
     {#if tab === 'settings'}
     <div>
       <h3 class="text-sm font-semibold text-(--text-primary) mb-1">{russian ? 'Настройки' : 'Settings'}</h3>

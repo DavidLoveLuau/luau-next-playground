@@ -29,6 +29,9 @@ import { runCode, stopExecution } from '$lib/luau/wasm';
 import { get } from 'svelte/store';
 import { effectiveFFlags } from '$lib/stores/fflags';
 
+import { editorOptions } from '../stores/editorOptions';
+import { scopeFeatures } from './scopeFeatures';
+
 let editorView: EditorView | null = null;
 let onChangeCallback: ((content: string) => void) | null = null;
 
@@ -38,6 +41,8 @@ const fileStates = new Map<string, EditorState>();
 let currentFile: string | null = null;
 
 // Compartments for dynamic reconfiguration
+const scopeCompartment = new Compartment();
+let unsubscribeOptions: (() => void) | undefined;
 const themeCompartment = new Compartment();
 const keybindingsCompartment = new Compartment();
 const languageCompartment = new Compartment();
@@ -107,7 +112,7 @@ function createExtensions(file: string, onChange: (content: string) => void): Ex
     highlightSelectionMatches(),
     lintGutter(),
     
-    file === LUAURC ? [] : symbolCommands,
+    file === LUAURC ? [] : [symbolCommands, scopeCompartment.of(scopeFeatures(get(editorOptions)))],
     // Keymaps
     keymap.of([
       ...(file === LUAURC ? [] : luauEnterKeymap),
@@ -196,6 +201,9 @@ export function createEditor(
   updateCursor(state);
 
   // Subscribe to theme changes
+  unsubscribeOptions = editorOptions.subscribe(options => {
+    reconfigureAll(scopeCompartment.reconfigure(scopeFeatures(options)));
+  });
   unsubscribeTheme = themeMode.subscribe(() => {
     reconfigureAll(themeCompartment.reconfigure(getThemeExtension()));
   });
@@ -224,6 +232,7 @@ export function createEditor(
  * Destroy the editor instance.
  */
 export function destroyEditor(): void {
+  unsubscribeOptions?.();
   unsubscribeFlags?.();
   unsubscribeFlags = null;
   if (unsubscribeTheme) {
